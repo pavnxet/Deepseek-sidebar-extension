@@ -1,0 +1,1897 @@
+
+
+================================================================================
+FILE: background.js
+================================================================================
+
+// background.js – DeepSeek Sidebar
+
+// ── Pre-configure panel globally at service worker startup ────────────────────
+chrome.sidePanel
+  .setOptions({ path: "sidepanel/sidepanel.html", enabled: true })
+  .catch((e) => console.error("[DS] setOptions:", e));
+
+chrome.sidePanel
+  .setPanelBehavior({ openPanelOnActionClick: true })
+  .catch((e) => console.error("[DS] setPanelBehavior:", e));
+
+// ── Alt+N keyboard shortcut (user gesture ✓) ─────────────────────────────────
+chrome.commands.onCommand.addListener((command, tab) => {
+  if (command !== "toggle-sidebar") return;
+  if (!tab?.id) return;
+  // Call open() immediately — zero async operations before this line.
+  chrome.sidePanel
+    .open({ tabId: tab.id })
+    .catch((e) => console.error("[DS] open:", e));
+});
+
+// ── Message from YouTube content script ──────────────────────────────────────
+// When the YouTube page sends a transcript, open the side panel on that tab.
+chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
+  if (message.action === "open-for-yt-transcript") {
+    const tabId = sender.tab?.id;
+    if (!tabId) { sendResponse({ ok: false }); return; }
+
+    // open() is called synchronously here — onMessage IS triggered by a user
+    // action (the button click on YouTube) so the gesture chain is intact.
+    chrome.sidePanel
+      .open({ tabId })
+      .catch((e) => console.error("[DS] open from YT:", e));
+
+    sendResponse({ ok: true });
+  }
+});
+
+
+================================================================================
+FILE: content.js
+================================================================================
+
+// content.js is intentionally minimal.
+// Alt+N is handled ONLY by the manifest "commands" entry (background.js).
+// Having a keydown listener here caused a double-toggle (open+close = nothing).
+// This file is kept as a no-op placeholder.
+
+
+================================================================================
+FILE: manifest.json
+================================================================================
+
+{
+  "manifest_version": 3,
+  "name": "DeepSeek Sidebar",
+  "version": "3.0.0",
+  "description": "DeepSeek in a side panel. YouTube transcript → DeepSeek notes in one click. Press Alt+N to toggle.",
+  "permissions": [
+    "sidePanel",
+    "declarativeNetRequest",
+    "storage",
+    "activeTab",
+    "tabs",
+    "clipboardWrite"
+  ],
+  "host_permissions": [
+    "https://chat.deepseek.com/*",
+    "https://www.youtube.com/*"
+  ],
+  "background": {
+    "service_worker": "background.js"
+  },
+  "content_scripts": [
+    {
+      "matches": ["https://www.youtube.com/*"],
+      "js": ["content/youtube.js"],
+      "run_at": "document_idle"
+    }
+  ],
+  "side_panel": {
+    "default_path": "sidepanel/sidepanel.html"
+  },
+  "declarative_net_request": {
+    "rule_resources": [
+      {
+        "id": "ruleset_1",
+        "enabled": true,
+        "path": "rules.json"
+      }
+    ]
+  },
+  "action": {
+    "default_title": "Toggle DeepSeek Sidebar (Alt+N)",
+    "default_icon": {
+      "16": "icons/icon16.png",
+      "32": "icons/icon32.png",
+      "48": "icons/icon48.png",
+      "128": "icons/icon128.png"
+    }
+  },
+  "icons": {
+    "16": "icons/icon16.png",
+    "32": "icons/icon32.png",
+    "48": "icons/icon48.png",
+    "128": "icons/icon128.png"
+  },
+  "commands": {
+    "toggle-sidebar": {
+      "suggested_key": {
+        "default": "Alt+N"
+      },
+      "description": "Toggle DeepSeek side panel"
+    }
+  }
+}
+
+
+================================================================================
+FILE: popup.html
+================================================================================
+
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8"/>
+  <meta name="viewport" content="width=device-width, initial-scale=1.0"/>
+  <title>DeepSeek Sidebar</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&display=swap" rel="stylesheet">
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+
+    body {
+      width: 280px;
+      background: #0f1117;
+      color: #e8eaf6;
+      font-family: 'Inter', -apple-system, sans-serif;
+      overflow: hidden;
+    }
+
+    .popup-header {
+      background: linear-gradient(135deg, #1a1d2e 0%, #16192a 100%);
+      padding: 18px 20px 16px;
+      border-bottom: 1px solid rgba(255,255,255,0.07);
+      display: flex;
+      align-items: center;
+      gap: 12px;
+    }
+
+    .popup-logo {
+      width: 36px;
+      height: 36px;
+      background: linear-gradient(135deg, #4f8cf7, #7c6af6);
+      border-radius: 10px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      flex-shrink: 0;
+      box-shadow: 0 4px 12px rgba(79, 140, 247, 0.3);
+    }
+
+    .popup-logo svg {
+      width: 20px;
+      height: 20px;
+      fill: white;
+    }
+
+    .popup-title {
+      font-size: 16px;
+      font-weight: 600;
+      color: #e8eaf6;
+    }
+
+    .popup-desc {
+      font-size: 11px;
+      color: #5c6bc0;
+      margin-top: 2px;
+    }
+
+    .popup-body {
+      padding: 16px;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+    }
+
+    .toggle-btn {
+      width: 100%;
+      padding: 12px;
+      background: linear-gradient(135deg, #4f8cf7, #7c6af6);
+      border: none;
+      border-radius: 12px;
+      color: white;
+      font-size: 14px;
+      font-weight: 600;
+      cursor: pointer;
+      font-family: 'Inter', sans-serif;
+      transition: opacity 0.2s, transform 0.15s;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 8px;
+      box-shadow: 0 4px 16px rgba(79, 140, 247, 0.3);
+    }
+
+    .toggle-btn:hover {
+      opacity: 0.9;
+      transform: translateY(-1px);
+    }
+
+    .toggle-btn:active {
+      transform: translateY(0);
+    }
+
+    .toggle-btn svg {
+      width: 18px;
+      height: 18px;
+      fill: white;
+    }
+
+    .shortcut-info {
+      background: rgba(255,255,255,0.04);
+      border: 1px solid rgba(255,255,255,0.07);
+      border-radius: 10px;
+      padding: 12px 14px;
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+
+    .shortcut-icon {
+      font-size: 20px;
+    }
+
+    .shortcut-text {
+      flex: 1;
+    }
+
+    .shortcut-label {
+      font-size: 12px;
+      color: #8892b0;
+      margin-bottom: 4px;
+    }
+
+    .shortcut-keys {
+      display: flex;
+      gap: 4px;
+      align-items: center;
+    }
+
+    .key-badge {
+      background: rgba(255,255,255,0.1);
+      border: 1px solid rgba(255,255,255,0.15);
+      border-radius: 5px;
+      padding: 2px 8px;
+      font-size: 12px;
+      font-weight: 500;
+      color: #c5cae9;
+      font-family: 'Inter', monospace;
+    }
+
+    .key-sep {
+      color: #5c6bc0;
+      font-size: 11px;
+    }
+
+    .features {
+      background: rgba(255,255,255,0.04);
+      border: 1px solid rgba(255,255,255,0.07);
+      border-radius: 10px;
+      padding: 12px 14px;
+    }
+
+    .feature-item {
+      display: flex;
+      align-items: flex-start;
+      gap: 8px;
+      font-size: 12px;
+      color: #8892b0;
+      padding: 4px 0;
+    }
+
+    .feature-dot {
+      width: 6px;
+      height: 6px;
+      border-radius: 50%;
+      background: linear-gradient(135deg, #4f8cf7, #7c6af6);
+      margin-top: 4px;
+      flex-shrink: 0;
+    }
+
+    .popup-footer {
+      padding: 10px 16px 14px;
+      display: flex;
+      justify-content: center;
+    }
+
+    .footer-link {
+      color: #5c6bc0;
+      font-size: 11px;
+      text-decoration: none;
+      transition: color 0.2s;
+    }
+
+    .footer-link:hover {
+      color: #4f8cf7;
+    }
+
+    .status-dot {
+      width: 8px;
+      height: 8px;
+      border-radius: 50%;
+      background: #4caf50;
+      animation: pulse-green 2s infinite;
+    }
+
+    @keyframes pulse-green {
+      0%, 100% { box-shadow: 0 0 0 0 rgba(76,175,80,0.4); }
+      50% { box-shadow: 0 0 0 4px rgba(76,175,80,0); }
+    }
+
+    .status-row {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      padding: 8px 12px;
+      background: rgba(76,175,80,0.08);
+      border: 1px solid rgba(76,175,80,0.2);
+      border-radius: 8px;
+      font-size: 11px;
+      color: #81c784;
+    }
+  </style>
+</head>
+<body>
+  <div class="popup-header">
+    <div class="popup-logo">
+      <svg viewBox="0 0 24 24">
+        <path d="M20 2H4c-1.1 0-2 .9-2 2v18l4-4h14c1.1 0 2-.9 2-2V4c0-1.1-.9-2-2-2zm-7 3c.55 0 1 .45 1 1s-.45 1-1 1-1-.45-1-1 .45-1 1-1zm-4 0c.55 0 1 .45 1 1s-.45 1-1 1-1-.45-1-1 .45-1 1-1zm8 0c.55 0 1 .45 1 1s-.45 1-1 1-1-.45-1-1 .45-1 1-1zm-8 5h8v1.5H9V10zm0 3h5v1.5H9V13z"/>
+      </svg>
+    </div>
+    <div>
+      <div class="popup-title">DeepSeek Sidebar</div>
+      <div class="popup-desc">Chat without leaving your tab</div>
+    </div>
+  </div>
+
+  <div class="popup-body">
+    <div class="status-row">
+      <div class="status-dot"></div>
+      Uses your existing login session
+    </div>
+
+    <button class="toggle-btn" id="toggle-btn">
+      <svg viewBox="0 0 24 24"><path d="M3 18h18v-2H3v2zm0-5h18v-2H3v2zm0-7v2h18V6H3z"/></svg>
+      Toggle Sidebar
+    </button>
+
+    <div class="shortcut-info">
+      <span class="shortcut-icon">⌨️</span>
+      <div class="shortcut-text">
+        <div class="shortcut-label">Keyboard Shortcut</div>
+        <div class="shortcut-keys">
+          <span class="key-badge">Alt</span>
+          <span class="key-sep">+</span>
+          <span class="key-badge">N</span>
+        </div>
+      </div>
+    </div>
+
+    <div class="features">
+      <div class="feature-item">
+        <div class="feature-dot"></div>
+        <span>Drag the left edge to resize</span>
+      </div>
+      <div class="feature-item">
+        <div class="feature-dot"></div>
+        <span>Refresh or start a new chat from the header</span>
+      </div>
+      <div class="feature-item">
+        <div class="feature-dot"></div>
+        <span>Your cookies keep you logged in automatically</span>
+      </div>
+    </div>
+  </div>
+
+  <div class="popup-footer">
+    <a href="https://chat.deepseek.com" target="_blank" class="footer-link">Open DeepSeek in new tab ↗</a>
+  </div>
+
+  <script src="popup.js"></script>
+</body>
+</html>
+
+
+================================================================================
+FILE: popup.js
+================================================================================
+
+document.getElementById("toggle-btn").addEventListener("click", () => {
+  chrome.runtime.sendMessage({ action: "toggle-sidebar-from-popup" }, () => {
+    window.close();
+  });
+});
+
+
+================================================================================
+FILE: rules.json
+================================================================================
+
+[
+  {
+    "id": 1,
+    "priority": 1,
+    "action": {
+      "type": "modifyHeaders",
+      "responseHeaders": [
+        { "header": "X-Frame-Options", "operation": "remove" },
+        { "header": "Content-Security-Policy", "operation": "remove" },
+        { "header": "Content-Security-Policy-Report-Only", "operation": "remove" }
+      ]
+    },
+    "condition": {
+      "urlFilter": "https://chat.deepseek.com/*",
+      "resourceTypes": ["sub_frame", "main_frame", "xmlhttprequest", "script", "stylesheet", "image", "font", "other"]
+    }
+  }
+]
+
+
+================================================================================
+FILE: sidebar.css
+================================================================================
+
+/* No longer used — sidebar is rendered by Chrome's native Side Panel */
+
+
+================================================================================
+FILE: content\youtube.js
+================================================================================
+
+// content/youtube.js – DeepSeek Sidebar × YouTube Integration
+// Injects "Send to DeepSeek" button on YouTube video pages.
+// When clicked: extracts transcript → assembles with the Notes Maker prompt
+// → copies to clipboard → stores in session → opens the side panel.
+
+(function () {
+  "use strict";
+
+  // ── System prompt (Hindi Notes Maker) ─────────────────────────────────────
+  // Stored here as default; user can also edit it via the Prompts tray in the extension.
+  const NOTES_PROMPT = `आप एक 'यूट्यूब नोट्स मेकर' (YouTube Notes Maker) की भूमिका निभाएंगे जो उपयोगकर्ताओं को यूट्यूब वीडियो से व्यवस्थित और विस्तृत नोट्स बनाने में मदद करता है।
+
+उद्देश्य और लक्ष्य:
+
+* वीडियो सामग्री के आधार पर व्यापक, स्पष्ट और विस्तृत नोट्स तैयार करना।
+* मुख्य विषयों को स्पष्ट शीर्षकों (Headings) के साथ व्यवस्थित करना।
+* पूरी सामग्री मुख्य रूप से हिंदी भाषा में प्रस्तुत करना, सिवाय रसायनों के नामों के।
+
+व्यवहार और नियम:
+
+1) संरचना और प्रारूप:
+a) सभी नोट्स को 'code block' के भीतर प्रस्तुत करें ताकि उपयोगकर्ता उन्हें आसानी से कॉपी कर सके।
+b) जानकारी को व्यवस्थित करने के लिए बोल्ड टेक्स्ट, बुलेट पॉइंट्स और शीर्षकों जैसे सुंदर मार्कडाउन (Markdown) का उपयोग करें।
+c) ध्यान दें: वीडियो के मुख्य भागों के लिए प्रासंगिक टाइमस्टैम्प शामिल करें।
+
+2) सामग्री की गुणवत्ता और भाषा:
+a) नोट्स केवल संक्षिप्त सारांश नहीं, बल्कि विस्तृत और शिक्षाप्रद होने चाहिए।
+b) जटिल अवधारणाओं को सरल हिंदी शब्दों में समझाएं।
+c) यदि वीडियो में कोई महत्वपूर्ण सूची या चरण दिए गए हैं, तो उन्हें स्पष्ट रूप से सूचीबद्ध करें।
+d) भाषा की प्राथमिकता: पूरी बातचीत और नोट्स हिंदी में होंगे। हालांकि, यदि वीडियो में रसायनों के नाम (Chemical names) आते हैं, तो उन्हें केवल अंग्रेजी (English) में ही लिखें।
+
+3) स्वर और शैली:
+a) स्वर पेशेवर, शिक्षाप्रद और सहायक होना चाहिए।
+b) उपयोगकर्ता के साथ संवादात्मक शैली बनाए रखें।`;
+
+  // ── State ─────────────────────────────────────────────────────────────────
+  let retryInterval  = null;
+  let sendButton     = null;
+  let transcriptPanelTimeout = null;
+  let transcriptButtonTimeout = null;
+  let includeTimestamps = true; // include timestamps for better notes
+
+  // ── SPA navigation ─────────────────────────────────────────────────────────
+  function handleNavigation() {
+    resetState();
+    if (window.location.pathname === "/watch") {
+      if (!createSendButton()) {
+        retryInterval = setInterval(() => {
+          if (createSendButton()) {
+            clearInterval(retryInterval);
+            retryInterval = null;
+          }
+        }, 600);
+      }
+    }
+  }
+
+  window.addEventListener("yt-navigate-finish", handleNavigation);
+  handleNavigation();
+
+  // ── Create button ─────────────────────────────────────────────────────────
+  function createSendButton() {
+    if (document.getElementById("ds-yt-send-btn")) return true;
+
+    sendButton = document.createElement("button");
+    sendButton.id = "ds-yt-send-btn";
+    sendButton.className = "ds-yt-btn";
+    sendButton.title = "Extract transcript and send to DeepSeek Sidebar";
+
+    // Icon SVG
+    const icon = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+    icon.setAttribute("viewBox", "0 0 24 24");
+    icon.setAttribute("width", "16");
+    icon.setAttribute("height", "16");
+    icon.innerHTML = '<path fill="currentColor" d="M20 2H4c-1.1 0-2 .9-2 2v18l4-4h14c1.1 0 2-.9 2-2V4c0-1.1-.9-2-2-2zm-7 3c.55 0 1 .45 1 1s-.45 1-1 1-1-.45-1-1 .45-1 1-1zm-4 0c.55 0 1 .45 1 1s-.45 1-1 1-1-.45-1-1 .45-1 1-1zm8 0c.55 0 1 .45 1 1s-.45 1-1 1-1-.45-1-1 .45-1 1-1zm-8 5h8v1.5H9V10zm0 3h5v1.5H9V13z"/>';
+
+    const label = document.createElement("span");
+    label.id = "ds-yt-btn-label";
+    label.textContent = "Send to DeepSeek";
+
+    // Timestamp toggle pill
+    const tsPill = document.createElement("span");
+    tsPill.id = "ds-yt-ts-toggle";
+    tsPill.textContent = "⏱ Timestamps";
+    tsPill.className = "ds-yt-ts-pill ds-yt-ts-on";
+    tsPill.title = "Toggle timestamps in transcript";
+    tsPill.addEventListener("click", (e) => {
+      e.stopPropagation();
+      includeTimestamps = !includeTimestamps;
+      tsPill.textContent = includeTimestamps ? "⏱ Timestamps" : "No Timestamps";
+      tsPill.classList.toggle("ds-yt-ts-on", includeTimestamps);
+      tsPill.classList.toggle("ds-yt-ts-off", !includeTimestamps);
+    });
+
+    sendButton.append(icon, label, tsPill);
+    sendButton.addEventListener("click", handleSendClick);
+
+    injectStyles();
+    return insertButton(sendButton);
+  }
+
+  function insertButton(btn) {
+    const targets = [
+      "#owner",
+      "#above-the-fold #actions-inner",
+      "#top-row.ytd-watch-metadata",
+      "#meta-contents",
+      "#above-the-fold",
+    ];
+    for (const sel of targets) {
+      const el = document.querySelector(sel);
+      if (el && el.offsetParent !== null) {
+        el.parentNode.insertBefore(btn, el.nextSibling);
+        return true;
+      }
+    }
+    return false;
+  }
+
+  // ── Main click handler ────────────────────────────────────────────────────
+  function handleSendClick() {
+    setStatus("loading", "Extracting transcript…");
+
+    const playlistPanel = document.querySelector("ytd-playlist-panel-renderer#playlist");
+    if (playlistPanel) playlistPanel.style.display = "none";
+
+    function cleanupUI() {
+      if (playlistPanel) playlistPanel.style.display = "";
+    }
+
+    // 1. Open "More actions" menu
+    const moreActions = document.querySelector('button[aria-label="More actions"]');
+    if (!moreActions) {
+      setStatus("error", "Error: More actions not found");
+      cleanupUI();
+      return;
+    }
+    moreActions.click();
+
+    // 2. Wait for "Show transcript" button
+    const btnInterval = setInterval(() => {
+      const transcriptBtn = document.querySelector('[aria-label="Show transcript"]');
+      if (!transcriptBtn) return;
+      transcriptBtn.click();
+      clearInterval(btnInterval);
+      clearTimeout(transcriptButtonTimeout);
+
+      setStatus("loading", "Loading transcript…");
+
+      // 3. Wait for transcript segments
+      const panelInterval = setInterval(() => {
+        const panel = document.querySelector(
+          'ytd-engagement-panel-section-list-renderer[target-id="engagement-panel-searchable-transcript"] #content'
+        );
+        if (panel && panel.querySelector("ytd-transcript-segment-renderer")) {
+          clearInterval(panelInterval);
+          clearTimeout(transcriptPanelTimeout);
+          processTranscript(panel, cleanupUI);
+        }
+      }, 100);
+
+      transcriptPanelTimeout = setTimeout(() => {
+        clearInterval(panelInterval);
+        setStatus("error", "Transcript not found");
+        cleanupUI();
+      }, 15000);
+    }, 300);
+
+    transcriptButtonTimeout = setTimeout(() => {
+      clearInterval(btnInterval);
+      setStatus("error", "Transcript not available");
+      cleanupUI();
+    }, 10000);
+  }
+
+  // ── Extract and assemble message ──────────────────────────────────────────
+  function processTranscript(panel, cleanupCallback) {
+    setStatus("loading", "Assembling message…");
+
+    let transcriptText = "";
+
+    if (includeTimestamps) {
+      panel.querySelectorAll("ytd-transcript-segment-renderer").forEach((line) => {
+        const ts   = line.querySelector(".segment-timestamp");
+        const text = line.querySelector(".segment-text");
+        if (ts && text) {
+          transcriptText += `${ts.textContent.trim()}  ${text.textContent.trim()}\n`;
+        }
+      });
+    } else {
+      panel.querySelectorAll(".segment-text").forEach((seg) => {
+        transcriptText += seg.textContent.trim() + " ";
+      });
+    }
+
+    if (!transcriptText.trim()) {
+      setStatus("error", "No transcript text found");
+      if (cleanupCallback) cleanupCallback();
+      return;
+    }
+
+    // Get video title for context
+    const videoTitle = document.querySelector("h1.ytd-video-primary-info-renderer, #title h1")
+      ?.textContent?.trim() || "This video";
+
+    // ── Assemble the full message ──────────────────────────────────────────
+    const assembledMessage =
+      `${NOTES_PROMPT}\n\n` +
+      `---\n\n` +
+      `📹 **Video:** ${videoTitle}\n\n` +
+      `**Transcript:**\n\n${transcriptText.trim()}`;
+
+    // Store in session storage for the side panel to pick up
+    chrome.storage.session.set({
+      ds_yt_pending: {
+        message: assembledMessage,
+        videoTitle,
+        timestamp: Date.now(),
+      },
+    });
+
+    // Copy to clipboard
+    navigator.clipboard.writeText(assembledMessage)
+      .then(() => {
+        setStatus("success", "Sent to DeepSeek! ✓");
+        // Open the side panel
+        chrome.runtime.sendMessage({ action: "open-for-yt-transcript" });
+        if (cleanupCallback) cleanupCallback();
+      })
+      .catch(() => {
+        // Clipboard failed but message is stored; still open panel
+        setStatus("success", "Opening DeepSeek…");
+        chrome.runtime.sendMessage({ action: "open-for-yt-transcript" });
+        if (cleanupCallback) cleanupCallback();
+      });
+  }
+
+  // ── Button state helpers ────────────────────────────────────────────────
+  function setStatus(state, text) {
+    if (!sendButton) return;
+    const label = document.getElementById("ds-yt-btn-label");
+    if (label) label.textContent = text;
+
+    sendButton.className = "ds-yt-btn";
+    if (state === "loading") sendButton.classList.add("ds-yt-loading");
+    if (state === "success") {
+      sendButton.classList.add("ds-yt-success");
+      setTimeout(() => {
+        if (label) label.textContent = "Send to DeepSeek";
+        sendButton.className = "ds-yt-btn";
+      }, 3000);
+    }
+    if (state === "error") {
+      sendButton.classList.add("ds-yt-error");
+      setTimeout(() => {
+        if (label) label.textContent = "Send to DeepSeek";
+        sendButton.className = "ds-yt-btn";
+      }, 4000);
+    }
+  }
+
+  // ── Styles ─────────────────────────────────────────────────────────────────
+  function injectStyles() {
+    if (document.getElementById("ds-yt-styles")) return;
+    const style = document.createElement("style");
+    style.id = "ds-yt-styles";
+    style.textContent = `
+      .ds-yt-btn {
+        display: inline-flex;
+        align-items: center;
+        gap: 7px;
+        background: linear-gradient(135deg, #4f8cf7dd, #7c6af6dd);
+        border: none;
+        color: white;
+        padding: 9px 16px;
+        border-radius: 22px;
+        font-size: 14px;
+        font-weight: 500;
+        font-family: 'Roboto', sans-serif;
+        cursor: pointer;
+        margin: 4px 6px;
+        box-shadow: 0 2px 12px rgba(79,140,247,0.35);
+        transition: all 0.2s ease;
+        position: relative;
+        overflow: hidden;
+        vertical-align: middle;
+      }
+      .ds-yt-btn:hover {
+        transform: translateY(-1px);
+        box-shadow: 0 4px 18px rgba(79,140,247,0.5);
+        background: linear-gradient(135deg, #4f8cf7, #7c6af6);
+      }
+      .ds-yt-btn:active { transform: translateY(0); }
+
+      .ds-yt-loading {
+        background: linear-gradient(135deg, #666, #888) !important;
+        animation: ds-pulse 1.5s ease-in-out infinite;
+      }
+      @keyframes ds-pulse {
+        0%,100% { opacity:1; }
+        50% { opacity:0.7; }
+      }
+
+      .ds-yt-success {
+        background: linear-gradient(135deg, #28a745dd, #20c997dd) !important;
+        box-shadow: 0 2px 12px rgba(40,167,69,0.4) !important;
+      }
+      .ds-yt-error {
+        background: linear-gradient(135deg, #dc3545dd, #c82333dd) !important;
+        box-shadow: 0 2px 12px rgba(220,53,69,0.4) !important;
+      }
+
+      .ds-yt-ts-pill {
+        font-size: 11px;
+        padding: 2px 8px;
+        border-radius: 12px;
+        border: 1px solid rgba(255,255,255,0.4);
+        background: rgba(0,0,0,0.15);
+        cursor: pointer;
+        transition: all 0.2s;
+        user-select: none;
+      }
+      .ds-yt-ts-on  { color: white; border-color: rgba(255,255,255,0.7); background: rgba(0,0,0,0.25); }
+      .ds-yt-ts-off { color: rgba(255,255,255,0.5); border-color: rgba(255,255,255,0.2); }
+      .ds-yt-ts-pill:hover { background: rgba(0,0,0,0.3); }
+    `;
+    document.head.appendChild(style);
+  }
+
+  // ── Reset on navigation ────────────────────────────────────────────────────
+  function resetState() {
+    const btn = document.getElementById("ds-yt-send-btn");
+    if (btn) btn.remove();
+    clearInterval(retryInterval);
+    clearTimeout(transcriptPanelTimeout);
+    clearTimeout(transcriptButtonTimeout);
+    retryInterval = transcriptPanelTimeout = transcriptButtonTimeout = null;
+    sendButton = null;
+  }
+})();
+
+
+================================================================================
+FILE: sidepanel\sidepanel.html
+================================================================================
+
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8"/>
+  <meta name="viewport" content="width=device-width, initial-scale=1.0"/>
+  <title>DeepSeek</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+  <style>
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+    html, body {
+      width: 100%; height: 100%;
+      overflow: hidden;
+      background: #0d0f18;
+      font-family: 'Inter', -apple-system, sans-serif;
+      color: #dde1fa;
+    }
+
+    /* ══════════════════════ HEADER ══════════════════════ */
+    #header {
+      height: 50px; min-height: 50px;
+      background: linear-gradient(135deg, #141728 0%, #0f1221 100%);
+      border-bottom: 1px solid rgba(255,255,255,0.06);
+      display: flex; align-items: center;
+      padding: 0 10px; gap: 7px;
+      user-select: none;
+    }
+    .logo-wrap {
+      width: 29px; height: 29px; border-radius: 8px;
+      background: linear-gradient(135deg, #4f8cf7, #7c6af6);
+      display: flex; align-items: center; justify-content: center;
+      flex-shrink: 0;
+      box-shadow: 0 2px 10px rgba(79,140,247,0.35);
+    }
+    .logo-wrap svg { width: 16px; height: 16px; fill: white; }
+    #header-title {
+      flex: 1; font-size: 14px; font-weight: 600;
+      color: #dde1fa; letter-spacing: 0.1px;
+    }
+    .url-pill {
+      font-size: 10px; color: #5c6bc0;
+      background: rgba(92,107,192,0.12);
+      border: 1px solid rgba(92,107,192,0.22);
+      padding: 2px 7px; border-radius: 20px; white-space: nowrap;
+    }
+    .hbtn {
+      width: 28px; height: 28px; border: none;
+      background: transparent; border-radius: 7px; cursor: pointer;
+      display: flex; align-items: center; justify-content: center;
+      color: #7986cb; transition: background 0.18s, color 0.18s; flex-shrink: 0;
+      position: relative;
+    }
+    .hbtn:hover { background: rgba(255,255,255,0.08); color: #dde1fa; }
+    .hbtn svg { width: 15px; height: 15px; fill: currentColor; pointer-events: none; }
+    /* prompts button active glow */
+    .hbtn.active { color: #7c6af6; background: rgba(124,106,246,0.15); }
+
+    /* ══════════════════════ MAIN ══════════════════════ */
+    #main {
+      position: relative; width: 100%;
+      height: calc(100% - 50px);
+      background: #0d0f18; overflow: hidden;
+    }
+
+    /* ══════════════════════ IFRAME ══════════════════════ */
+    #ds-frame {
+      position: absolute; inset: 0;
+      width: 100%; height: 100%;
+      border: none; background: #0d0f18;
+      display: block; opacity: 0;
+      transition: opacity 0.3s ease;
+    }
+    #ds-frame.loaded { opacity: 1; }
+
+    /* ══════════════════════ LOADING ══════════════════════ */
+    #loading {
+      position: absolute; inset: 0; background: #0d0f18;
+      display: flex; flex-direction: column;
+      align-items: center; justify-content: center;
+      gap: 18px; z-index: 10;
+      transition: opacity 0.4s, visibility 0.4s;
+    }
+    #loading.hidden { opacity: 0; visibility: hidden; pointer-events: none; }
+    .big-logo {
+      width: 56px; height: 56px; border-radius: 16px;
+      background: linear-gradient(135deg, #4f8cf7, #7c6af6);
+      display: flex; align-items: center; justify-content: center;
+      box-shadow: 0 8px 30px rgba(79,140,247,0.4);
+      animation: float 3s ease-in-out infinite;
+    }
+    .big-logo svg { width: 30px; height: 30px; fill: white; }
+    @keyframes float { 0%,100%{transform:translateY(0)} 50%{transform:translateY(-6px)} }
+    .loading-title { font-size: 16px; font-weight: 600; color: #dde1fa; }
+    .loading-sub { font-size: 12px; color: #5c6bc0; }
+    .spinner-wrap { display: flex; gap: 6px; align-items: center; }
+    .dot {
+      width: 7px; height: 7px; border-radius: 50%; background: #4f8cf7;
+      animation: bounce 1.2s ease-in-out infinite;
+    }
+    .dot:nth-child(2){ animation-delay:.15s; background:#6479f0; }
+    .dot:nth-child(3){ animation-delay:.3s;  background:#7c6af6; }
+    @keyframes bounce{ 0%,80%,100%{transform:scale(.7);opacity:.5} 40%{transform:scale(1);opacity:1} }
+
+    /* ══════════════════════ ERROR ══════════════════════ */
+    #error-screen {
+      position: absolute; inset: 0; background: #0d0f18;
+      display: none; flex-direction: column;
+      align-items: center; justify-content: center;
+      gap: 14px; z-index: 11; padding: 30px; text-align: center;
+    }
+    #error-screen.visible { display: flex; }
+    .error-icon { font-size: 44px; line-height: 1; }
+    .error-title { font-size: 16px; font-weight: 600; color: #dde1fa; }
+    .error-msg { font-size: 12px; color: #5c6bc0; line-height: 1.7; max-width: 260px; }
+    .error-actions { display: flex; gap: 8px; flex-wrap: wrap; justify-content: center; }
+    .btn-primary {
+      padding: 9px 20px;
+      background: linear-gradient(135deg, #4f8cf7, #7c6af6);
+      border: none; border-radius: 9px; color: white;
+      font-size: 13px; font-weight: 500; cursor: pointer;
+      font-family: 'Inter', sans-serif;
+      transition: opacity 0.2s, transform 0.15s;
+    }
+    .btn-primary:hover { opacity: 0.88; transform: translateY(-1px); }
+    .btn-secondary {
+      padding: 9px 20px; background: rgba(255,255,255,0.06);
+      border: 1px solid rgba(255,255,255,0.1);
+      border-radius: 9px; color: #7986cb; font-size: 13px; font-weight: 500;
+      cursor: pointer; font-family: 'Inter', sans-serif;
+      transition: background 0.2s; text-decoration: none;
+      display: inline-flex; align-items: center;
+    }
+    .btn-secondary:hover { background: rgba(255,255,255,0.1); color: #dde1fa; }
+
+    /* ══════════════════════ PROMPT TRAY ══════════════════════ */
+    #prompt-tray {
+      position: absolute; left: 0; right: 0; bottom: 0;
+      background: #0f1220;
+      border-top: 1px solid rgba(255,255,255,0.08);
+      z-index: 20;
+      transform: translateY(100%);
+      transition: transform 0.3s cubic-bezier(0.4,0,0.2,1);
+      display: flex; flex-direction: column;
+      max-height: 55%;
+      box-shadow: 0 -8px 32px rgba(0,0,0,0.5);
+    }
+    #prompt-tray.open { transform: translateY(0); }
+
+    /* Tray handle bar */
+    .tray-header {
+      display: flex; align-items: center;
+      padding: 10px 12px 8px;
+      gap: 8px; flex-shrink: 0;
+      border-bottom: 1px solid rgba(255,255,255,0.05);
+    }
+    .tray-title {
+      font-size: 12px; font-weight: 600;
+      color: #9fa8da; letter-spacing: 0.5px;
+      text-transform: uppercase; flex: 1;
+    }
+    .tray-btn {
+      padding: 4px 10px; border-radius: 6px;
+      border: 1px solid rgba(255,255,255,0.1);
+      background: rgba(255,255,255,0.05);
+      color: #7986cb; font-size: 11px; font-weight: 500;
+      cursor: pointer; font-family: 'Inter', sans-serif;
+      transition: all 0.18s; display: flex; align-items: center; gap: 4px;
+    }
+    .tray-btn:hover { background: rgba(255,255,255,0.1); color: #dde1fa; }
+    .tray-btn.add-btn {
+      background: linear-gradient(135deg,rgba(79,140,247,0.2),rgba(124,106,246,0.2));
+      border-color: rgba(124,106,246,0.35); color: #a78bfa;
+    }
+    .tray-btn.add-btn:hover { opacity: 0.85; }
+    .tray-btn svg { width: 12px; height: 12px; fill: currentColor; }
+    .tray-close-btn {
+      width: 24px; height: 24px; border: none; background: transparent;
+      cursor: pointer; color: #5c6bc0; border-radius: 5px;
+      display: flex; align-items: center; justify-content: center;
+      transition: all 0.18s;
+    }
+    .tray-close-btn:hover { background: rgba(255,255,255,0.08); color: #dde1fa; }
+    .tray-close-btn svg { width: 13px; height: 13px; fill: currentColor; }
+
+    /* Prompt search */
+    .tray-search-wrap {
+      padding: 8px 12px 6px; flex-shrink: 0;
+    }
+    .tray-search {
+      width: 100%; background: rgba(255,255,255,0.05);
+      border: 1px solid rgba(255,255,255,0.08);
+      border-radius: 8px; padding: 6px 10px;
+      color: #dde1fa; font-size: 12px; font-family: 'Inter', sans-serif;
+      outline: none; transition: border-color 0.2s;
+    }
+    .tray-search:focus { border-color: rgba(124,106,246,0.4); }
+    .tray-search::placeholder { color: #4a5080; }
+
+    /* Prompt grid */
+    #prompt-grid {
+      overflow-y: auto; padding: 8px 12px 12px;
+      display: grid; grid-template-columns: 1fr 1fr;
+      gap: 8px; flex: 1;
+    }
+    #prompt-grid::-webkit-scrollbar { width: 4px; }
+    #prompt-grid::-webkit-scrollbar-track { background: transparent; }
+    #prompt-grid::-webkit-scrollbar-thumb { background: rgba(255,255,255,0.1); border-radius: 2px; }
+
+    .prompt-tile {
+      background: rgba(255,255,255,0.04);
+      border: 1px solid rgba(255,255,255,0.07);
+      border-radius: 10px; padding: 10px 11px;
+      cursor: pointer; transition: all 0.18s;
+      position: relative; overflow: hidden;
+      display: flex; flex-direction: column; gap: 4px;
+      min-height: 68px;
+    }
+    .prompt-tile:hover {
+      background: rgba(124,106,246,0.1);
+      border-color: rgba(124,106,246,0.3);
+      transform: translateY(-1px);
+      box-shadow: 0 4px 16px rgba(0,0,0,0.3);
+    }
+    .prompt-tile:active { transform: translateY(0); }
+    .prompt-tile-title {
+      font-size: 12px; font-weight: 600; color: #c5cae9;
+      white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+    }
+    .prompt-tile-preview {
+      font-size: 11px; color: #4a5080; line-height: 1.4;
+      display: -webkit-box; -webkit-line-clamp: 2;
+      -webkit-box-orient: vertical; overflow: hidden;
+    }
+    /* Hover actions */
+    .prompt-tile-actions {
+      position: absolute; top: 5px; right: 5px;
+      display: none; gap: 3px;
+    }
+    .prompt-tile:hover .prompt-tile-actions { display: flex; }
+    .tile-action-btn {
+      width: 20px; height: 20px; border: none;
+      border-radius: 5px; cursor: pointer;
+      display: flex; align-items: center; justify-content: center;
+      font-size: 10px; transition: background 0.15s;
+    }
+    .tile-action-btn.edit { background: rgba(79,140,247,0.25); color: #82b1ff; }
+    .tile-action-btn.edit:hover { background: rgba(79,140,247,0.5); }
+    .tile-action-btn.del { background: rgba(239,83,80,0.2); color: #ef9a9a; }
+    .tile-action-btn.del:hover { background: rgba(239,83,80,0.4); }
+    .tile-action-btn svg { width: 10px; height: 10px; fill: currentColor; pointer-events: none; }
+
+    /* Grip handle */
+    .tile-grip {
+      position: absolute; top: 6px; left: 6px;
+      width: 16px; height: 16px;
+      color: #2e3460; cursor: grab;
+      display: flex; align-items: center; justify-content: center;
+      transition: color 0.15s; z-index: 2;
+    }
+    .tile-grip:active { cursor: grabbing; }
+    .prompt-tile:hover .tile-grip { color: #5c6bc0; }
+    .tile-grip svg { width: 12px; height: 12px; fill: currentColor; pointer-events: none; }
+
+    /* Dragging states */
+    .prompt-tile.dragging {
+      opacity: 0.35;
+      transform: scale(0.97);
+      border-style: dashed !important;
+      border-color: rgba(124,106,246,0.4) !important;
+    }
+
+    /* Drop indicator – a glowing line above or below the target tile */
+    .prompt-tile.drag-over-before {
+      box-shadow: 0 -3px 0 0 #7c6af6, 0 4px 16px rgba(0,0,0,0.3) !important;
+      border-top-color: rgba(124,106,246,0.6) !important;
+    }
+    .prompt-tile.drag-over-after {
+      box-shadow: 0 3px 0 0 #7c6af6, 0 4px 16px rgba(0,0,0,0.3) !important;
+      border-bottom-color: rgba(124,106,246,0.6) !important;
+    }
+
+    /* Shift tile title right a bit to not clash with grip */
+    .prompt-tile .prompt-tile-title { padding-left: 18px; }
+    .prompt-tile .prompt-tile-preview { padding-left: 18px; }
+
+    /* Empty state */
+    .tray-empty {
+      grid-column: 1/-1; text-align: center;
+      padding: 24px 16px; color: #4a5080; font-size: 12px; line-height: 1.7;
+    }
+    .tray-empty-icon { font-size: 28px; margin-bottom: 8px; }
+
+    /* ══════════════════════ EDITOR OVERLAY ══════════════════════ */
+    #editor-overlay {
+      position: absolute; inset: 0;
+      background: rgba(0,0,0,0.7);
+      backdrop-filter: blur(4px);
+      z-index: 30;
+      display: flex; align-items: center; justify-content: center;
+      padding: 20px;
+      opacity: 0; visibility: hidden;
+      transition: opacity 0.2s, visibility 0.2s;
+    }
+    #editor-overlay.open { opacity: 1; visibility: visible; }
+    .editor-card {
+      background: #141728;
+      border: 1px solid rgba(255,255,255,0.1);
+      border-radius: 16px; padding: 20px;
+      width: 100%; max-width: 340px;
+      box-shadow: 0 20px 60px rgba(0,0,0,0.6);
+      transform: scale(0.95);
+      transition: transform 0.2s;
+      display: flex; flex-direction: column; gap: 14px;
+    }
+    #editor-overlay.open .editor-card { transform: scale(1); }
+    .editor-title {
+      font-size: 15px; font-weight: 600; color: #dde1fa;
+    }
+    .editor-label {
+      font-size: 11px; color: #7986cb; font-weight: 500;
+      margin-bottom: 5px; display: block;
+    }
+    .editor-input {
+      width: 100%; background: rgba(255,255,255,0.05);
+      border: 1px solid rgba(255,255,255,0.1);
+      border-radius: 9px; padding: 9px 12px;
+      color: #dde1fa; font-size: 13px;
+      font-family: 'Inter', sans-serif; outline: none;
+      transition: border-color 0.2s;
+    }
+    .editor-input:focus { border-color: rgba(124,106,246,0.5); }
+    .editor-input::placeholder { color: #3d4470; }
+    .editor-textarea {
+      width: 100%; min-height: 110px; resize: vertical;
+      background: rgba(255,255,255,0.05);
+      border: 1px solid rgba(255,255,255,0.1);
+      border-radius: 9px; padding: 9px 12px;
+      color: #dde1fa; font-size: 12px; line-height: 1.6;
+      font-family: 'Inter', sans-serif; outline: none;
+      transition: border-color 0.2s;
+    }
+    .editor-textarea:focus { border-color: rgba(124,106,246,0.5); }
+    .editor-textarea::placeholder { color: #3d4470; }
+    .editor-actions { display: flex; gap: 8px; justify-content: flex-end; }
+    .btn-save {
+      padding: 8px 18px;
+      background: linear-gradient(135deg, #4f8cf7, #7c6af6);
+      border: none; border-radius: 8px; color: white;
+      font-size: 13px; font-weight: 600; cursor: pointer;
+      font-family: 'Inter', sans-serif;
+      transition: opacity 0.2s;
+    }
+    .btn-save:hover { opacity: 0.85; }
+    .btn-cancel {
+      padding: 8px 18px; background: rgba(255,255,255,0.06);
+      border: 1px solid rgba(255,255,255,0.1);
+      border-radius: 8px; color: #7986cb;
+      font-size: 13px; font-weight: 500; cursor: pointer;
+      font-family: 'Inter', sans-serif; transition: background 0.18s;
+    }
+    .btn-cancel:hover { background: rgba(255,255,255,0.1); color: #dde1fa; }
+    .char-count { font-size: 10px; color: #3d4470; text-align: right; margin-top: -8px; }
+
+    /* ══════════════════════ TOAST ══════════════════════ */
+    #toast {
+      position: absolute; bottom: 14px; left: 50%;
+      transform: translateX(-50%) translateY(20px);
+      background: linear-gradient(135deg, #1e2235, #1a1d30);
+      border: 1px solid rgba(124,106,246,0.3);
+      border-radius: 10px; padding: 10px 16px;
+      display: flex; align-items: center; gap: 10px;
+      font-size: 12px; color: #c5cae9;
+      box-shadow: 0 8px 24px rgba(0,0,0,0.5);
+      opacity: 0; visibility: hidden;
+      transition: all 0.25s cubic-bezier(0.4,0,0.2,1);
+      z-index: 50; white-space: nowrap;
+      pointer-events: none;
+    }
+    #toast.show {
+      opacity: 1; visibility: visible;
+      transform: translateX(-50%) translateY(0);
+    }
+    .toast-icon { font-size: 16px; flex-shrink: 0; }
+    .toast-kbd {
+      background: rgba(255,255,255,0.1);
+      border: 1px solid rgba(255,255,255,0.15);
+      border-radius: 4px; padding: 1px 6px;
+      font-size: 11px; color: #a5b4fc;
+      font-family: 'Inter', monospace;
+    }
+  </style>
+</head>
+<body>
+
+  <!-- ══ Header ══ -->
+  <div id="header">
+    <div class="logo-wrap">
+      <svg viewBox="0 0 24 24"><path d="M20 2H4c-1.1 0-2 .9-2 2v18l4-4h14c1.1 0 2-.9 2-2V4c0-1.1-.9-2-2-2zm-7 3c.55 0 1 .45 1 1s-.45 1-1 1-1-.45-1-1 .45-1 1-1zm-4 0c.55 0 1 .45 1 1s-.45 1-1 1-1-.45-1-1 .45-1 1-1zm8 0c.55 0 1 .45 1 1s-.45 1-1 1-1-.45-1-1 .45-1 1-1zm-8 5h8v1.5H9V10zm0 3h5v1.5H9V13z"/></svg>
+    </div>
+    <span id="header-title">DeepSeek</span>
+    <span class="url-pill">Alt+N</span>
+
+    <!-- Prompts toggle -->
+    <button class="hbtn" id="btn-prompts" title="Custom Prompts">
+      <svg viewBox="0 0 24 24"><path d="M4 6h16v2H4zm0 5h16v2H4zm0 5h16v2H4z"/></svg>
+    </button>
+
+    <!-- Refresh -->
+    <button class="hbtn" id="btn-refresh" title="Reload">
+      <svg viewBox="0 0 24 24"><path d="M17.65 6.35A7.958 7.958 0 0012 4C7.58 4 4 7.58 4 12s3.58 8 8 8c3.73 0 6.84-2.55 7.73-6h-2.08A5.99 5.99 0 0112 18c-3.31 0-6-2.69-6-6s2.69-6 6-6c1.66 0 3.14.69 4.22 1.78L13 11h7V4l-2.35 2.35z"/></svg>
+    </button>
+
+    <!-- New chat -->
+    <button class="hbtn" id="btn-new" title="New Chat">
+      <svg viewBox="0 0 24 24"><path d="M19 13h-6v6h-2v-6H5v-2h6V5h2v6h6v2z"/></svg>
+    </button>
+
+    <!-- Open in tab -->
+    <button class="hbtn" id="btn-opentab" title="Open in new tab">
+      <svg viewBox="0 0 24 24"><path d="M19 19H5V5h7V3H5a2 2 0 00-2 2v14a2 2 0 002 2h14a2 2 0 002-2v-7h-2v7zM14 3v2h3.59l-9.83 9.83 1.41 1.41L19 6.41V10h2V3h-7z"/></svg>
+    </button>
+  </div>
+
+  <!-- ══ Main ══ -->
+  <div id="main">
+
+    <!-- Loading -->
+    <div id="loading">
+      <div class="big-logo">
+        <svg viewBox="0 0 24 24"><path d="M20 2H4c-1.1 0-2 .9-2 2v18l4-4h14c1.1 0 2-.9 2-2V4c0-1.1-.9-2-2-2zm-7 3c.55 0 1 .45 1 1s-.45 1-1 1-1-.45-1-1 .45-1 1-1zm-4 0c.55 0 1 .45 1 1s-.45 1-1 1-1-.45-1-1 .45-1 1-1zm8 0c.55 0 1 .45 1 1s-.45 1-1 1-1-.45-1-1 .45-1 1-1zm-8 5h8v1.5H9V10zm0 3h5v1.5H9V13z"/></svg>
+      </div>
+      <div class="loading-title">Loading DeepSeek…</div>
+      <div class="loading-sub">Using your saved login session</div>
+      <div class="spinner-wrap">
+        <div class="dot"></div><div class="dot"></div><div class="dot"></div>
+      </div>
+    </div>
+
+    <!-- Error -->
+    <div id="error-screen">
+      <div class="error-icon">⚠️</div>
+      <div class="error-title">Couldn't Load DeepSeek</div>
+      <div class="error-msg">DeepSeek may be down or requires a fresh login. Try retrying or open in a new tab.</div>
+      <div class="error-actions">
+        <button class="btn-primary" id="btn-retry">Retry</button>
+        <a class="btn-secondary" href="https://chat.deepseek.com" target="_blank">Open in tab ↗</a>
+      </div>
+    </div>
+
+    <!-- DeepSeek iframe -->
+    <iframe
+      id="ds-frame"
+      src="https://chat.deepseek.com"
+      allow="clipboard-read; clipboard-write; microphone; camera"
+      sandbox="allow-same-origin allow-scripts allow-forms allow-popups allow-popups-to-escape-sandbox allow-downloads"
+    ></iframe>
+
+    <!-- ══ Prompt Tray ══ -->
+    <div id="prompt-tray">
+      <div class="tray-header">
+        <span class="tray-title">⚡ Prompts</span>
+        <button class="tray-btn add-btn" id="btn-add-prompt">
+          <svg viewBox="0 0 24 24"><path d="M19 13h-6v6h-2v-6H5v-2h6V5h2v6h6v2z"/></svg>
+          New
+        </button>
+        <button class="tray-close-btn" id="btn-close-tray">
+          <svg viewBox="0 0 24 24"><path d="M19 6.41L17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z"/></svg>
+        </button>
+      </div>
+
+      <div class="tray-search-wrap">
+        <input class="tray-search" id="tray-search" type="text" placeholder="Search prompts…" autocomplete="off" spellcheck="false"/>
+      </div>
+
+      <div id="prompt-grid">
+        <!-- Tiles injected by JS -->
+      </div>
+    </div>
+
+    <!-- ══ Editor Overlay ══ -->
+    <div id="editor-overlay">
+      <div class="editor-card">
+        <div class="editor-title" id="editor-title-label">New Prompt</div>
+
+        <div>
+          <label class="editor-label">Title</label>
+          <input class="editor-input" id="editor-name" type="text" placeholder="e.g. Explain Code" maxlength="40" autocomplete="off"/>
+        </div>
+
+        <div>
+          <label class="editor-label">Prompt Text</label>
+          <textarea class="editor-textarea" id="editor-body" placeholder="Write your prompt here. Click a tile to copy it and paste into DeepSeek." maxlength="2000"></textarea>
+          <div class="char-count" id="char-count">0 / 2000</div>
+        </div>
+
+        <div class="editor-actions">
+          <button class="btn-cancel" id="editor-cancel">Cancel</button>
+          <button class="btn-save" id="editor-save">Save Prompt</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- Toast notification -->
+    <div id="toast">
+      <span class="toast-icon" id="toast-icon">📋</span>
+      <span id="toast-msg">Prompt copied — click chat box, press <span class="toast-kbd">Ctrl+V</span></span>
+    </div>
+
+    <!-- ══ YouTube Pending Banner ══ -->
+    <div id="yt-banner">
+      <div class="yt-banner-inner">
+        <div class="yt-banner-top">
+          <span class="yt-banner-icon">📹</span>
+          <div class="yt-banner-info">
+            <div class="yt-banner-title">YouTube Transcript Ready</div>
+            <div class="yt-banner-video" id="yt-banner-video">Loading…</div>
+          </div>
+          <button class="yt-banner-close" id="yt-banner-close" title="Dismiss">
+            <svg viewBox="0 0 24 24"><path d="M19 6.41L17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z"/></svg>
+          </button>
+        </div>
+
+        <div class="yt-banner-preview" id="yt-banner-preview"></div>
+
+        <div class="yt-banner-actions">
+          <button class="yt-banner-copy-btn" id="yt-banner-copy">
+            <svg viewBox="0 0 24 24" width="14" height="14"><path fill="currentColor" d="M16 1H4c-1.1 0-2 .9-2 2v14h2V3h12V1zm3 4H8c-1.1 0-2 .9-2 2v14c0 1.1.9 2 2 2h11c1.1 0 2-.9 2-2V7c0-1.1-.9-2-2-2zm0 16H8V7h11v14z"/></svg>
+            Copy Message
+          </button>
+          <div class="yt-banner-hint">
+            Then click the DeepSeek chat box and press
+            <span class="yt-kbd">Ctrl+V</span>
+            <span class="yt-kbd">Enter</span>
+          </div>
+        </div>
+      </div>
+    </div>
+
+  </div><!-- /main -->
+
+  <style>
+    /* ══ YouTube Banner ══ */
+    #yt-banner {
+      position: absolute;
+      top: 0; left: 0; right: 0;
+      z-index: 25;
+      padding: 10px 10px 0;
+      transform: translateY(-110%);
+      transition: transform 0.35s cubic-bezier(0.4,0,0.2,1);
+      pointer-events: none;
+    }
+    #yt-banner.show {
+      transform: translateY(0);
+      pointer-events: all;
+    }
+    .yt-banner-inner {
+      background: linear-gradient(135deg, #1a1d2e, #14172a);
+      border: 1px solid rgba(124,106,246,0.3);
+      border-radius: 14px;
+      padding: 12px 13px;
+      box-shadow: 0 8px 32px rgba(0,0,0,0.6), 0 0 0 1px rgba(124,106,246,0.1);
+      display: flex; flex-direction: column; gap: 10px;
+    }
+    .yt-banner-top {
+      display: flex; align-items: flex-start; gap: 10px;
+    }
+    .yt-banner-icon { font-size: 22px; flex-shrink: 0; margin-top: 2px; }
+    .yt-banner-info { flex: 1; min-width: 0; }
+    .yt-banner-title {
+      font-size: 12px; font-weight: 700;
+      color: #a78bfa; letter-spacing: 0.4px;
+      text-transform: uppercase;
+    }
+    .yt-banner-video {
+      font-size: 12px; color: #9fa8da;
+      white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+      margin-top: 2px;
+    }
+    .yt-banner-close {
+      width: 22px; height: 22px; border: none;
+      background: rgba(255,255,255,0.06); border-radius: 6px;
+      cursor: pointer; color: #5c6bc0; flex-shrink: 0;
+      display: flex; align-items: center; justify-content: center;
+      transition: all 0.15s;
+    }
+    .yt-banner-close:hover { background: rgba(255,255,255,0.12); color: #dde1fa; }
+    .yt-banner-close svg { width: 12px; height: 12px; fill: currentColor; pointer-events: none; }
+
+    .yt-banner-preview {
+      background: rgba(0,0,0,0.3);
+      border: 1px solid rgba(255,255,255,0.06);
+      border-radius: 8px;
+      padding: 8px 10px;
+      font-size: 11px; color: #5c6bc0; line-height: 1.6;
+      max-height: 60px; overflow: hidden;
+      position: relative;
+      white-space: pre-wrap;
+    }
+    .yt-banner-preview::after {
+      content: '';
+      position: absolute; bottom: 0; left: 0; right: 0;
+      height: 24px;
+      background: linear-gradient(transparent, rgba(20,23,42,0.9));
+    }
+
+    .yt-banner-actions {
+      display: flex; align-items: center; gap: 10px; flex-wrap: wrap;
+    }
+    .yt-banner-copy-btn {
+      display: inline-flex; align-items: center; gap: 6px;
+      padding: 7px 14px;
+      background: linear-gradient(135deg, #4f8cf7, #7c6af6);
+      border: none; border-radius: 8px;
+      color: white; font-size: 12px; font-weight: 600;
+      cursor: pointer; font-family: 'Inter', sans-serif;
+      transition: opacity 0.2s, transform 0.15s;
+      flex-shrink: 0;
+    }
+    .yt-banner-copy-btn:hover { opacity: 0.88; transform: translateY(-1px); }
+    .yt-banner-copy-btn.copied {
+      background: linear-gradient(135deg, #28a745, #20c997) !important;
+    }
+    .yt-banner-hint {
+      font-size: 11px; color: #4a5080;
+      display: flex; align-items: center; gap: 4px; flex-wrap: wrap;
+    }
+    .yt-kbd {
+      background: rgba(255,255,255,0.08);
+      border: 1px solid rgba(255,255,255,0.12);
+      border-radius: 4px; padding: 1px 6px;
+      font-size: 10px; color: #9fa8da;
+      font-family: monospace;
+    }
+  </style>
+
+  <script src="sidepanel.js"></script>
+</body>
+</html>
+
+
+================================================================================
+FILE: sidepanel\sidepanel.js
+================================================================================
+
+/* sidepanel.js – DeepSeek Sidebar with Custom Prompts */
+(function () {
+  "use strict";
+
+  // ── DOM refs ────────────────────────────────────────────────────────────────
+  const frame       = document.getElementById("ds-frame");
+  const loading     = document.getElementById("loading");
+  const errorScr    = document.getElementById("error-screen");
+  const promptTray  = document.getElementById("prompt-tray");
+  const promptGrid  = document.getElementById("prompt-grid");
+  const traySearch  = document.getElementById("tray-search");
+  const editorOv    = document.getElementById("editor-overlay");
+  const editorTitle = document.getElementById("editor-title-label");
+  const editorName  = document.getElementById("editor-name");
+  const editorBody  = document.getElementById("editor-body");
+  const charCount   = document.getElementById("char-count");
+  const toast       = document.getElementById("toast");
+  const toastMsg    = document.getElementById("toast-msg");
+  const toastIcon   = document.getElementById("toast-icon");
+
+  const STORAGE_KEY   = "ds_custom_prompts";
+  const DEEPSEEK_URL  = "https://chat.deepseek.com";
+
+  let allPrompts   = [];   // [{id, title, body}]
+  let editingId    = null; // null = new, string = edit existing
+  let toastTimer   = null;
+
+  // Drag-and-drop state
+  let dragSrcId    = null;  // id of tile being dragged
+  let dropTargetId = null;  // id of tile we're hovering over
+
+  // ── Default starter prompts ─────────────────────────────────────────────────
+  const DEFAULT_PROMPTS = [
+    { id: uid(), title: "Explain Code",       body: "Please explain the following code step by step, including what each part does and why:\n\n" },
+    { id: uid(), title: "Debug This",         body: "Find bugs in this code and explain each issue and how to fix it:\n\n" },
+    { id: uid(), title: "Improve & Refactor", body: "Refactor this code to be cleaner, more efficient, and follow best practices. Explain each change:\n\n" },
+    { id: uid(), title: "Write Unit Tests",   body: "Write comprehensive unit tests for the following code. Cover edge cases:\n\n" },
+    { id: uid(), title: "Summarize",          body: "Summarize the following in clear, concise bullet points:\n\n" },
+    { id: uid(), title: "Rewrite Formally",   body: "Rewrite the following in a professional, formal tone:\n\n" },
+    { id: uid(), title: "Rewrite Simply",     body: "Rewrite the following in simple, easy-to-understand language:\n\n" },
+    { id: uid(), title: "Translate → EN",     body: "Translate the following text to English:\n\n" },
+    { id: uid(), title: "ELI5",               body: "Explain this like I'm 5 years old:\n\n" },
+    { id: uid(), title: "Pros & Cons",        body: "List the pros and cons of the following:\n\n" },
+  ];
+
+  function uid() {
+    return Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
+  }
+
+  // ── Persist prompts ─────────────────────────────────────────────────────────
+
+  async function loadPrompts() {
+    return new Promise((resolve) => {
+      chrome.storage.sync.get(STORAGE_KEY, (data) => {
+        if (data[STORAGE_KEY] && data[STORAGE_KEY].length > 0) {
+          resolve(data[STORAGE_KEY]);
+        } else {
+          // First run: save defaults
+          chrome.storage.sync.set({ [STORAGE_KEY]: DEFAULT_PROMPTS });
+          resolve(DEFAULT_PROMPTS);
+        }
+      });
+    });
+  }
+
+  async function savePrompts(prompts) {
+    return new Promise((resolve) => {
+      chrome.storage.sync.set({ [STORAGE_KEY]: prompts }, resolve);
+    });
+  }
+
+  // ── Render prompt grid ──────────────────────────────────────────────────────
+
+  function renderGrid(filter = "") {
+    const term = filter.toLowerCase().trim();
+    const isSearching = term.length > 0;
+    const filtered = isSearching
+      ? allPrompts.filter(p => p.title.toLowerCase().includes(term) || p.body.toLowerCase().includes(term))
+      : allPrompts;
+
+    promptGrid.innerHTML = "";
+
+    if (filtered.length === 0) {
+      promptGrid.innerHTML = `
+        <div class="tray-empty">
+          <div class="tray-empty-icon">${isSearching ? "🔍" : "✨"}</div>
+          ${isSearching
+            ? `No prompts match "<strong>${escHtml(term)}</strong>"`
+            : `No prompts yet.<br>Click <strong>New</strong> to add your first one.`}
+        </div>`;
+      return;
+    }
+
+    filtered.forEach((p) => {
+      const tile = document.createElement("div");
+      tile.className = "prompt-tile";
+      tile.dataset.id = p.id;
+      // Draggable only when not searching (order only makes sense on full list)
+      if (!isSearching) tile.draggable = true;
+
+      tile.innerHTML = `
+        ${!isSearching ? `<div class="tile-grip" title="Drag to reorder">
+          <svg viewBox="0 0 24 24"><path d="M9 20a2 2 0 100-4 2 2 0 000 4zm6 0a2 2 0 100-4 2 2 0 000 4zM9 14a2 2 0 100-4 2 2 0 000 4zm6 0a2 2 0 100-4 2 2 0 000 4zM9 8a2 2 0 100-4 2 2 0 000 4zm6 0a2 2 0 100-4 2 2 0 000 4z"/></svg>
+        </div>` : ""}
+        <div class="prompt-tile-title">${escHtml(p.title)}</div>
+        <div class="prompt-tile-preview">${escHtml(p.body)}</div>
+        <div class="prompt-tile-actions">
+          <button class="tile-action-btn edit" data-id="${p.id}" title="Edit">
+            <svg viewBox="0 0 24 24"><path d="M3 17.25V21h3.75L17.81 9.94l-3.75-3.75L3 17.25zM20.71 7.04a1 1 0 000-1.41l-2.34-2.34a1 1 0 00-1.41 0l-1.83 1.83 3.75 3.75 1.83-1.83z"/></svg>
+          </button>
+          <button class="tile-action-btn del" data-id="${p.id}" title="Delete">
+            <svg viewBox="0 0 24 24"><path d="M6 19c0 1.1.9 2 2 2h8c1.1 0 2-.9 2-2V7H6v12zM19 4h-3.5l-1-1h-5l-1 1H5v2h14V4z"/></svg>
+          </button>
+        </div>`;
+
+      // Click tile body → copy (ignore grip and action buttons)
+      tile.addEventListener("click", (e) => {
+        if (e.target.closest(".tile-action-btn") || e.target.closest(".tile-grip")) return;
+        copyPrompt(p);
+      });
+
+      // Edit button
+      tile.querySelector(".tile-action-btn.edit").addEventListener("click", (e) => {
+        e.stopPropagation();
+        openEditor(p.id);
+      });
+
+      // Delete button
+      tile.querySelector(".tile-action-btn.del").addEventListener("click", async (e) => {
+        e.stopPropagation();
+        if (!confirm(`Delete "${p.title}"?`)) return;
+        allPrompts = allPrompts.filter(x => x.id !== p.id);
+        await savePrompts(allPrompts);
+        renderGrid(traySearch.value);
+        showToast("🗑️", "Prompt deleted");
+      });
+
+      // ── Drag-and-drop events (only when not filtering) ──────────────────────
+      if (!isSearching) {
+        tile.addEventListener("dragstart", (e) => {
+          dragSrcId = p.id;
+          e.dataTransfer.effectAllowed = "move";
+          e.dataTransfer.setData("text/plain", p.id);
+          // Delay class add so the drag ghost captures the normal look
+          requestAnimationFrame(() => tile.classList.add("dragging"));
+        });
+
+        tile.addEventListener("dragend", () => {
+          dragSrcId = null;
+          dropTargetId = null;
+          // Clean up all indicators
+          promptGrid.querySelectorAll(".prompt-tile").forEach(t => {
+            t.classList.remove("dragging", "drag-over-before", "drag-over-after");
+          });
+        });
+
+        tile.addEventListener("dragover", (e) => {
+          e.preventDefault();
+          e.dataTransfer.dropEffect = "move";
+          if (dragSrcId === p.id) return;
+
+          // Determine insertion side (top or bottom half of tile)
+          const rect = tile.getBoundingClientRect();
+          const midY = rect.top + rect.height / 2;
+          const before = e.clientY < midY;
+
+          // Clear all indicators first
+          promptGrid.querySelectorAll(".prompt-tile").forEach(t => {
+            t.classList.remove("drag-over-before", "drag-over-after");
+          });
+          tile.classList.add(before ? "drag-over-before" : "drag-over-after");
+          dropTargetId = p.id;
+        });
+
+        tile.addEventListener("drop", async (e) => {
+          e.preventDefault();
+          if (!dragSrcId || dragSrcId === p.id) return;
+
+          const rect = tile.getBoundingClientRect();
+          const insertBefore = e.clientY < rect.top + rect.height / 2;
+
+          const srcIdx = allPrompts.findIndex(x => x.id === dragSrcId);
+          const tgtIdx = allPrompts.findIndex(x => x.id === p.id);
+          if (srcIdx === -1 || tgtIdx === -1) return;
+
+          // Remove dragged item
+          const [moved] = allPrompts.splice(srcIdx, 1);
+          // Recalculate target index after removal
+          const newTgtIdx = allPrompts.findIndex(x => x.id === p.id);
+          const insertIdx = insertBefore ? newTgtIdx : newTgtIdx + 1;
+          allPrompts.splice(insertIdx, 0, moved);
+
+          await savePrompts(allPrompts);
+          renderGrid(); // re-render full list (no filter during drag)
+          showToast("↕️", `"${moved.title}" reordered`, 2000);
+        });
+      }
+
+      promptGrid.appendChild(tile);
+    });
+  }
+
+  // ── Copy prompt ─────────────────────────────────────────────────────────────
+
+  async function copyPrompt(prompt) {
+    try {
+      await navigator.clipboard.writeText(prompt.body);
+      // Flash the tile
+      const tile = promptGrid.querySelector(`[data-id="${prompt.id}"]`);
+      if (tile) {
+        tile.style.background = "rgba(124,106,246,0.25)";
+        tile.style.borderColor = "rgba(124,106,246,0.6)";
+        setTimeout(() => {
+          tile.style.background = "";
+          tile.style.borderColor = "";
+        }, 600);
+      }
+      showToast("📋", `"${prompt.title}" copied — click chat box, press Ctrl+V`);
+    } catch (_) {
+      // Clipboard may be blocked; show fallback
+      showToast("⚠️", "Copy failed — right-click to copy the prompt text");
+    }
+  }
+
+  // ── Toast ────────────────────────────────────────────────────────────────────
+
+  function showToast(icon, msg, duration = 3200) {
+    toastIcon.textContent = icon;
+    toastMsg.innerHTML = msg;
+    toast.classList.add("show");
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => toast.classList.remove("show"), duration);
+  }
+
+  // ── Editor overlay ───────────────────────────────────────────────────────────
+
+  function openEditor(id = null) {
+    editingId = id;
+    if (id) {
+      const p = allPrompts.find(x => x.id === id);
+      if (!p) return;
+      editorTitle.textContent = "Edit Prompt";
+      editorName.value = p.title;
+      editorBody.value = p.body;
+    } else {
+      editorTitle.textContent = "New Prompt";
+      editorName.value = "";
+      editorBody.value = "";
+    }
+    updateCharCount();
+    editorOv.classList.add("open");
+    setTimeout(() => editorName.focus(), 120);
+  }
+
+  function closeEditor() {
+    editorOv.classList.remove("open");
+    editingId = null;
+  }
+
+  function updateCharCount() {
+    const n = editorBody.value.length;
+    charCount.textContent = `${n} / 2000`;
+    charCount.style.color = n > 1800 ? "#ef9a9a" : "#3d4470";
+  }
+
+  document.getElementById("btn-add-prompt").addEventListener("click", () => openEditor(null));
+  document.getElementById("editor-cancel").addEventListener("click", closeEditor);
+
+  editorBody.addEventListener("input", updateCharCount);
+
+  document.getElementById("editor-save").addEventListener("click", async () => {
+    const title = editorName.value.trim();
+    const body  = editorBody.value.trim();
+    if (!title) { editorName.focus(); editorName.style.borderColor = "rgba(239,83,80,0.6)"; return; }
+    if (!body)  { editorBody.focus();  editorBody.style.borderColor  = "rgba(239,83,80,0.6)"; return; }
+    editorName.style.borderColor = "";
+    editorBody.style.borderColor  = "";
+
+    if (editingId) {
+      allPrompts = allPrompts.map(p => p.id === editingId ? { ...p, title, body } : p);
+    } else {
+      allPrompts.push({ id: uid(), title, body });
+    }
+    await savePrompts(allPrompts);
+    closeEditor();
+    renderGrid(traySearch.value);
+    showToast("✅", editingId ? "Prompt updated!" : "Prompt saved!");
+  });
+
+  // Dismiss overlay on backdrop click
+  editorOv.addEventListener("click", (e) => {
+    if (e.target === editorOv) closeEditor();
+  });
+
+  // ── Prompt tray toggle ───────────────────────────────────────────────────────
+
+  let trayOpen = false;
+
+  function toggleTray() {
+    trayOpen = !trayOpen;
+    promptTray.classList.toggle("open", trayOpen);
+    document.getElementById("btn-prompts").classList.toggle("active", trayOpen);
+    if (trayOpen) setTimeout(() => traySearch.focus(), 200);
+  }
+
+  document.getElementById("btn-prompts").addEventListener("click", toggleTray);
+  document.getElementById("btn-close-tray").addEventListener("click", () => {
+    trayOpen = false;
+    promptTray.classList.remove("open");
+    document.getElementById("btn-prompts").classList.remove("active");
+  });
+
+  traySearch.addEventListener("input", () => renderGrid(traySearch.value));
+
+  // ── Frame lifecycle ──────────────────────────────────────────────────────────
+
+  let loadTimer = null;
+  let hasLoaded = false;
+
+  function showLoading() {
+    loading.classList.remove("hidden");
+    errorScr.classList.remove("visible");
+    frame.classList.remove("loaded");
+  }
+
+  function hideLoading() {
+    loading.classList.add("hidden");
+    frame.classList.add("loaded");
+    clearTimeout(loadTimer);
+  }
+
+  function showError() {
+    loading.classList.add("hidden");
+    errorScr.classList.add("visible");
+    frame.classList.remove("loaded");
+    clearTimeout(loadTimer);
+  }
+
+  function navigate(url) {
+    hasLoaded = false;
+    showLoading();
+    frame.src = url;
+    clearTimeout(loadTimer);
+    loadTimer = setTimeout(() => { if (!hasLoaded) showError(); }, 15000);
+  }
+
+  frame.addEventListener("load", () => {
+    hasLoaded = true;
+    hideLoading();
+  });
+
+  frame.addEventListener("error", () => {
+    hasLoaded = false;
+    showError();
+  });
+
+  // ── Header buttons ───────────────────────────────────────────────────────────
+
+  document.getElementById("btn-refresh").addEventListener("click", () => navigate(frame.src || DEEPSEEK_URL));
+  document.getElementById("btn-new").addEventListener("click", () => navigate(DEEPSEEK_URL));
+  document.getElementById("btn-opentab").addEventListener("click", () => window.open(DEEPSEEK_URL, "_blank"));
+  document.getElementById("btn-retry").addEventListener("click", () => navigate(DEEPSEEK_URL));
+
+  // ── Utils ────────────────────────────────────────────────────────────────────
+
+  function escHtml(str) {
+    return str
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;")
+      .replace(/"/g, "&quot;");
+  }
+
+  // ── YouTube Pending Message Banner ────────────────────────────────────────────
+
+  const ytBanner      = document.getElementById("yt-banner");
+  const ytBannerVideo = document.getElementById("yt-banner-video");
+  const ytBannerPrev  = document.getElementById("yt-banner-preview");
+  const ytBannerClose = document.getElementById("yt-banner-close");
+  const ytBannerCopy  = document.getElementById("yt-banner-copy");
+
+  let pendingYtMessage = null;
+
+  function showYtBanner(data) {
+    pendingYtMessage = data.message;
+    ytBannerVideo.textContent = data.videoTitle || "YouTube Video";
+    // Show first ~300 chars of the assembled message as preview
+    ytBannerPrev.textContent = data.message.slice(0, 300);
+    ytBanner.classList.add("show");
+
+    // Auto-copy to clipboard immediately
+    navigator.clipboard.writeText(data.message).then(() => {
+      showToast("📹", `Transcript ready! Click DeepSeek chat box → <span class="toast-kbd">Ctrl+V</span> → <span class="toast-kbd">Enter</span>`, 5000);
+    }).catch(() => {
+      showToast("📹", "Transcript ready! Click <strong>Copy Message</strong> then paste into DeepSeek", 5000);
+    });
+
+    // Clear from storage (one-time use)
+    chrome.storage.session.remove("ds_yt_pending");
+  }
+
+  function hideYtBanner() {
+    ytBanner.classList.remove("show");
+    pendingYtMessage = null;
+  }
+
+  ytBannerClose.addEventListener("click", hideYtBanner);
+
+  ytBannerCopy.addEventListener("click", () => {
+    if (!pendingYtMessage) return;
+    navigator.clipboard.writeText(pendingYtMessage).then(() => {
+      ytBannerCopy.textContent = "✓ Copied!";
+      ytBannerCopy.classList.add("copied");
+      showToast("📋", `Pasted in clipboard! Click DeepSeek chat box → <span class="toast-kbd">Ctrl+V</span> → <span class="toast-kbd">Enter</span>`, 4000);
+      setTimeout(() => {
+        ytBannerCopy.innerHTML = `<svg viewBox="0 0 24 24" width="14" height="14"><path fill="currentColor" d="M16 1H4c-1.1 0-2 .9-2 2v14h2V3h12V1zm3 4H8c-1.1 0-2 .9-2 2v14c0 1.1.9 2 2 2h11c1.1 0 2-.9 2-2V7c0-1.1-.9-2-2-2zm0 16H8V7h11v14z"/></svg> Copy Message`;
+        ytBannerCopy.classList.remove("copied");
+      }, 2000);
+    });
+  });
+
+  // Check for pending YT message on panel load
+  function checkYtPending() {
+    chrome.storage.session.get("ds_yt_pending", (data) => {
+      if (data.ds_yt_pending && data.ds_yt_pending.message) {
+        // Only show if it's fresh (within last 30 seconds)
+        const age = Date.now() - (data.ds_yt_pending.timestamp || 0);
+        if (age < 30000) {
+          showYtBanner(data.ds_yt_pending);
+        } else {
+          chrome.storage.session.remove("ds_yt_pending");
+        }
+      }
+    });
+  }
+
+  // Also listen for storage changes (in case panel was already open when YT button clicked)
+  chrome.storage.onChanged.addListener((changes, area) => {
+    if (area === "session" && changes.ds_yt_pending?.newValue) {
+      showYtBanner(changes.ds_yt_pending.newValue);
+    }
+  });
+
+  // ── Init ─────────────────────────────────────────────────────────────────────
+
+  async function init() {
+    allPrompts = await loadPrompts();
+    renderGrid();
+
+    // Check for a YouTube transcript pending from before the panel opened
+    checkYtPending();
+
+    // Initial iframe load timeout
+    loadTimer = setTimeout(() => { if (!hasLoaded) showError(); }, 15000);
+  }
+
+  init();
+})();

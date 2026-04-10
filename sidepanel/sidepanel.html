@@ -1,0 +1,681 @@
+<!-- ─────────────────────────────────────────────────────────────────────────────
+     DeepSeek Sidebar Extension
+     Author: pavnxet
+     Repository: https://github.com/pavnxet/Deepseek-sidebar-extension
+     Made with love by pavnxet
+     ───────────────────────────────────────────────────────────────────────────── -->
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8"/>
+  <meta name="viewport" content="width=device-width, initial-scale=1.0"/>
+  <title>DeepSeek</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+  <style>
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+    html, body {
+      width: 100%; height: 100%;
+      overflow: hidden;
+      background: #0d0f18;
+      font-family: 'Inter', -apple-system, sans-serif;
+      color: #dde1fa;
+    }
+
+    /* ══════════════════════ HEADER ══════════════════════ */
+    #header {
+      height: 50px; min-height: 50px;
+      background: linear-gradient(135deg, #141728 0%, #0f1221 100%);
+      border-bottom: 1px solid rgba(255,255,255,0.06);
+      display: flex; align-items: center;
+      padding: 0 10px; gap: 7px;
+      user-select: none;
+    }
+    .logo-wrap {
+      width: 29px; height: 29px; border-radius: 8px;
+      background: linear-gradient(135deg, #4f8cf7, #7c6af6);
+      display: flex; align-items: center; justify-content: center;
+      flex-shrink: 0;
+      box-shadow: 0 2px 10px rgba(79,140,247,0.35);
+    }
+    .logo-wrap svg { width: 16px; height: 16px; fill: white; }
+    #header-title {
+      flex: 1; font-size: 14px; font-weight: 600;
+      color: #dde1fa; letter-spacing: 0.1px;
+    }
+    .url-pill {
+      font-size: 10px; color: #5c6bc0;
+      background: rgba(92,107,192,0.12);
+      border: 1px solid rgba(92,107,192,0.22);
+      padding: 2px 7px; border-radius: 20px; white-space: nowrap;
+    }
+    .hbtn {
+      width: 28px; height: 28px; border: none;
+      background: transparent; border-radius: 7px; cursor: pointer;
+      display: flex; align-items: center; justify-content: center;
+      color: #7986cb; transition: background 0.18s, color 0.18s; flex-shrink: 0;
+      position: relative;
+    }
+    .hbtn:hover { background: rgba(255,255,255,0.08); color: #dde1fa; }
+    .hbtn svg { width: 15px; height: 15px; fill: currentColor; pointer-events: none; }
+    /* prompts button active glow */
+    .hbtn.active { color: #7c6af6; background: rgba(124,106,246,0.15); }
+
+    /* GitHub Icon Button */
+    .github-link {
+      color: #7986cb;
+      transition: color 0.18s;
+      margin-left: 2px;
+      display: flex; align-items: center; justify-content: center;
+      width: 28px; height: 28px;
+    }
+    .github-link:hover { color: #dde1fa; }
+    .github-link svg { width: 17px; height: 17px; fill: currentColor; }
+
+    /* ══════════════════════ MAIN ══════════════════════ */
+    #main {
+      position: relative; width: 100%;
+      height: calc(100% - 50px);
+      background: #0d0f18; overflow: hidden;
+      display: flex; flex-direction: column;
+    }
+
+    /* ══════════════════════ IFRAME ══════════════════════ */
+    #ds-frame {
+      flex: 1;
+      width: 100%; min-height: 0;
+      border: none; background: #0d0f18;
+      display: block; opacity: 0;
+      transition: opacity 0.3s ease;
+    }
+    #ds-frame.loaded { opacity: 1; }
+
+    /* ══════════════════════ FOOTER ══════════════════════ */
+    #footer {
+      height: 22px; min-height: 22px;
+      background: #0f1220;
+      border-top: 1px solid rgba(255,255,255,0.04);
+      display: flex; align-items: center; justify-content: center;
+      font-size: 10px; color: #3d4470;
+      user-select: none; z-index: 10;
+    }
+    #footer a {
+      color: #5c6bc0; text-decoration: none; margin-left: 3px;
+      transition: color 0.15s;
+    }
+    #footer a:hover { color: #7c6af6; }
+
+    /* ══════════════════════ LOADING ══════════════════════ */
+    #loading {
+      position: absolute; inset: 0; background: #0d0f18;
+      display: flex; flex-direction: column;
+      align-items: center; justify-content: center;
+      gap: 18px; z-index: 10;
+      transition: opacity 0.4s, visibility 0.4s;
+    }
+    #loading.hidden { opacity: 0; visibility: hidden; pointer-events: none; }
+    .big-logo {
+      width: 56px; height: 56px; border-radius: 16px;
+      background: linear-gradient(135deg, #4f8cf7, #7c6af6);
+      display: flex; align-items: center; justify-content: center;
+      box-shadow: 0 8px 30px rgba(79,140,247,0.4);
+      animation: float 3s ease-in-out infinite;
+    }
+    .big-logo svg { width: 30px; height: 30px; fill: white; }
+    @keyframes float { 0%,100%{transform:translateY(0)} 50%{transform:translateY(-6px)} }
+    .loading-title { font-size: 16px; font-weight: 600; color: #dde1fa; }
+    .loading-sub { font-size: 12px; color: #5c6bc0; }
+    .spinner-wrap { display: flex; gap: 6px; align-items: center; }
+    .dot {
+      width: 7px; height: 7px; border-radius: 50%; background: #4f8cf7;
+      animation: bounce 1.2s ease-in-out infinite;
+    }
+    .dot:nth-child(2){ animation-delay:.15s; background:#6479f0; }
+    .dot:nth-child(3){ animation-delay:.3s;  background:#7c6af6; }
+    @keyframes bounce{ 0%,80%,100%{transform:scale(.7);opacity:.5} 40%{transform:scale(1);opacity:1} }
+
+    /* ══════════════════════ ERROR ══════════════════════ */
+    #error-screen {
+      position: absolute; inset: 0; background: #0d0f18;
+      display: none; flex-direction: column;
+      align-items: center; justify-content: center;
+      gap: 14px; z-index: 11; padding: 30px; text-align: center;
+    }
+    #error-screen.visible { display: flex; }
+    .error-icon { font-size: 44px; line-height: 1; }
+    .error-title { font-size: 16px; font-weight: 600; color: #dde1fa; }
+    .error-msg { font-size: 12px; color: #5c6bc0; line-height: 1.7; max-width: 260px; }
+    .error-actions { display: flex; gap: 8px; flex-wrap: wrap; justify-content: center; }
+    .btn-primary {
+      padding: 9px 20px;
+      background: linear-gradient(135deg, #4f8cf7, #7c6af6);
+      border: none; border-radius: 9px; color: white;
+      font-size: 13px; font-weight: 500; cursor: pointer;
+      font-family: 'Inter', sans-serif;
+      transition: opacity 0.2s, transform 0.15s;
+    }
+    .btn-primary:hover { opacity: 0.88; transform: translateY(-1px); }
+    .btn-secondary {
+      padding: 9px 20px; background: rgba(255,255,255,0.06);
+      border: 1px solid rgba(255,255,255,0.1);
+      border-radius: 9px; color: #7986cb; font-size: 13px; font-weight: 500;
+      cursor: pointer; font-family: 'Inter', sans-serif;
+      transition: background 0.2s; text-decoration: none;
+      display: inline-flex; align-items: center;
+    }
+    .btn-secondary:hover { background: rgba(255,255,255,0.1); color: #dde1fa; }
+
+    /* ══════════════════════ PROMPT TRAY ══════════════════════ */
+    #prompt-tray {
+      position: absolute; left: 0; right: 0; bottom: 0;
+      background: #0f1220;
+      border-top: 1px solid rgba(255,255,255,0.08);
+      z-index: 20;
+      transform: translateY(100%);
+      transition: transform 0.3s cubic-bezier(0.4,0,0.2,1);
+      display: flex; flex-direction: column;
+      max-height: 55%;
+      box-shadow: 0 -8px 32px rgba(0,0,0,0.5);
+    }
+    #prompt-tray.open { transform: translateY(0); }
+
+    /* Tray handle bar */
+    .tray-header {
+      display: flex; align-items: center;
+      padding: 10px 12px 8px;
+      gap: 8px; flex-shrink: 0;
+      border-bottom: 1px solid rgba(255,255,255,0.05);
+    }
+    .tray-title {
+      font-size: 12px; font-weight: 600;
+      color: #9fa8da; letter-spacing: 0.5px;
+      text-transform: uppercase; flex: 1;
+    }
+    .tray-btn {
+      padding: 4px 10px; border-radius: 6px;
+      border: 1px solid rgba(255,255,255,0.1);
+      background: rgba(255,255,255,0.05);
+      color: #7986cb; font-size: 11px; font-weight: 500;
+      cursor: pointer; font-family: 'Inter', sans-serif;
+      transition: all 0.18s; display: flex; align-items: center; gap: 4px;
+    }
+    .tray-btn:hover { background: rgba(255,255,255,0.1); color: #dde1fa; }
+    .tray-btn.add-btn {
+      background: linear-gradient(135deg,rgba(79,140,247,0.2),rgba(124,106,246,0.2));
+      border-color: rgba(124,106,246,0.35); color: #a78bfa;
+    }
+    .tray-btn.add-btn:hover { opacity: 0.85; }
+    .tray-btn svg { width: 12px; height: 12px; fill: currentColor; }
+    .tray-close-btn {
+      width: 24px; height: 24px; border: none; background: transparent;
+      cursor: pointer; color: #5c6bc0; border-radius: 5px;
+      display: flex; align-items: center; justify-content: center;
+      transition: all 0.18s;
+    }
+    .tray-close-btn:hover { background: rgba(255,255,255,0.08); color: #dde1fa; }
+    .tray-close-btn svg { width: 13px; height: 13px; fill: currentColor; }
+
+    /* Prompt search */
+    .tray-search-wrap {
+      padding: 8px 12px 6px; flex-shrink: 0;
+    }
+    .tray-search {
+      width: 100%; background: rgba(255,255,255,0.05);
+      border: 1px solid rgba(255,255,255,0.08);
+      border-radius: 8px; padding: 6px 10px;
+      color: #dde1fa; font-size: 12px; font-family: 'Inter', sans-serif;
+      outline: none; transition: border-color 0.2s;
+    }
+    .tray-search:focus { border-color: rgba(124,106,246,0.4); }
+    .tray-search::placeholder { color: #4a5080; }
+
+    /* Prompt grid */
+    #prompt-grid {
+      overflow-y: auto; padding: 8px 12px 12px;
+      display: grid; grid-template-columns: 1fr 1fr;
+      gap: 8px; flex: 1;
+    }
+    #prompt-grid::-webkit-scrollbar { width: 4px; }
+    #prompt-grid::-webkit-scrollbar-track { background: transparent; }
+    #prompt-grid::-webkit-scrollbar-thumb { background: rgba(255,255,255,0.1); border-radius: 2px; }
+
+    .prompt-tile {
+      background: rgba(255,255,255,0.04);
+      border: 1px solid rgba(255,255,255,0.07);
+      border-radius: 10px; padding: 10px 11px;
+      cursor: pointer; transition: all 0.18s;
+      position: relative; overflow: hidden;
+      display: flex; flex-direction: column; gap: 4px;
+      min-height: 68px;
+    }
+    .prompt-tile:hover {
+      background: rgba(124,106,246,0.1);
+      border-color: rgba(124,106,246,0.3);
+      transform: translateY(-1px);
+      box-shadow: 0 4px 16px rgba(0,0,0,0.3);
+    }
+    .prompt-tile:active { transform: translateY(0); }
+    .prompt-tile-title {
+      font-size: 12px; font-weight: 600; color: #c5cae9;
+      white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+    }
+    .prompt-tile-preview {
+      font-size: 11px; color: #4a5080; line-height: 1.4;
+      display: -webkit-box; -webkit-line-clamp: 2;
+      -webkit-box-orient: vertical; overflow: hidden;
+    }
+    /* Hover actions */
+    .prompt-tile-actions {
+      position: absolute; top: 5px; right: 5px;
+      display: none; gap: 3px;
+    }
+    .prompt-tile:hover .prompt-tile-actions { display: flex; }
+    .tile-action-btn {
+      width: 20px; height: 20px; border: none;
+      border-radius: 5px; cursor: pointer;
+      display: flex; align-items: center; justify-content: center;
+      font-size: 10px; transition: background 0.15s;
+    }
+    .tile-action-btn.edit { background: rgba(79,140,247,0.25); color: #82b1ff; }
+    .tile-action-btn.edit:hover { background: rgba(79,140,247,0.5); }
+    .tile-action-btn.del { background: rgba(239,83,80,0.2); color: #ef9a9a; }
+    .tile-action-btn.del:hover { background: rgba(239,83,80,0.4); }
+    .tile-action-btn svg { width: 10px; height: 10px; fill: currentColor; pointer-events: none; }
+
+    /* Grip handle */
+    .tile-grip {
+      position: absolute; top: 6px; left: 6px;
+      width: 16px; height: 16px;
+      color: #2e3460; cursor: grab;
+      display: flex; align-items: center; justify-content: center;
+      transition: color 0.15s; z-index: 2;
+    }
+    .tile-grip:active { cursor: grabbing; }
+    .prompt-tile:hover .tile-grip { color: #5c6bc0; }
+    .tile-grip svg { width: 12px; height: 12px; fill: currentColor; pointer-events: none; }
+
+    /* Dragging states */
+    .prompt-tile.dragging {
+      opacity: 0.35;
+      transform: scale(0.97);
+      border-style: dashed !important;
+      border-color: rgba(124,106,246,0.4) !important;
+    }
+
+    /* Drop indicator – a glowing line above or below the target tile */
+    .prompt-tile.drag-over-before {
+      box-shadow: 0 -3px 0 0 #7c6af6, 0 4px 16px rgba(0,0,0,0.3) !important;
+      border-top-color: rgba(124,106,246,0.6) !important;
+    }
+    .prompt-tile.drag-over-after {
+      box-shadow: 0 3px 0 0 #7c6af6, 0 4px 16px rgba(0,0,0,0.3) !important;
+      border-bottom-color: rgba(124,106,246,0.6) !important;
+    }
+
+    /* Shift tile title right a bit to not clash with grip */
+    .prompt-tile .prompt-tile-title { padding-left: 18px; }
+    .prompt-tile .prompt-tile-preview { padding-left: 18px; }
+
+    /* Empty state */
+    .tray-empty {
+      grid-column: 1/-1; text-align: center;
+      padding: 24px 16px; color: #4a5080; font-size: 12px; line-height: 1.7;
+    }
+    .tray-empty-icon { font-size: 28px; margin-bottom: 8px; }
+
+    /* ══════════════════════ EDITOR OVERLAY ══════════════════════ */
+    #editor-overlay {
+      position: absolute; inset: 0;
+      background: rgba(0,0,0,0.7);
+      backdrop-filter: blur(4px);
+      z-index: 30;
+      display: flex; align-items: center; justify-content: center;
+      padding: 20px;
+      opacity: 0; visibility: hidden;
+      transition: opacity 0.2s, visibility 0.2s;
+    }
+    #editor-overlay.open { opacity: 1; visibility: visible; }
+    .editor-card {
+      background: #141728;
+      border: 1px solid rgba(255,255,255,0.1);
+      border-radius: 16px; padding: 20px;
+      width: 100%; max-width: 340px;
+      box-shadow: 0 20px 60px rgba(0,0,0,0.6);
+      transform: scale(0.95);
+      transition: transform 0.2s;
+      display: flex; flex-direction: column; gap: 14px;
+    }
+    #editor-overlay.open .editor-card { transform: scale(1); }
+    .editor-title {
+      font-size: 15px; font-weight: 600; color: #dde1fa;
+    }
+    .editor-label {
+      font-size: 11px; color: #7986cb; font-weight: 500;
+      margin-bottom: 5px; display: block;
+    }
+    .editor-input {
+      width: 100%; background: rgba(255,255,255,0.05);
+      border: 1px solid rgba(255,255,255,0.1);
+      border-radius: 9px; padding: 9px 12px;
+      color: #dde1fa; font-size: 13px;
+      font-family: 'Inter', sans-serif; outline: none;
+      transition: border-color 0.2s;
+    }
+    .editor-input:focus { border-color: rgba(124,106,246,0.5); }
+    .editor-input::placeholder { color: #3d4470; }
+    .editor-textarea {
+      width: 100%; min-height: 110px; resize: vertical;
+      background: rgba(255,255,255,0.05);
+      border: 1px solid rgba(255,255,255,0.1);
+      border-radius: 9px; padding: 9px 12px;
+      color: #dde1fa; font-size: 12px; line-height: 1.6;
+      font-family: 'Inter', sans-serif; outline: none;
+      transition: border-color 0.2s;
+    }
+    .editor-textarea:focus { border-color: rgba(124,106,246,0.5); }
+    .editor-textarea::placeholder { color: #3d4470; }
+    .editor-actions { display: flex; gap: 8px; justify-content: flex-end; }
+    .btn-save {
+      padding: 8px 18px;
+      background: linear-gradient(135deg, #4f8cf7, #7c6af6);
+      border: none; border-radius: 8px; color: white;
+      font-size: 13px; font-weight: 600; cursor: pointer;
+      font-family: 'Inter', sans-serif;
+      transition: opacity 0.2s;
+    }
+    .btn-save:hover { opacity: 0.85; }
+    .btn-cancel {
+      padding: 8px 18px; background: rgba(255,255,255,0.06);
+      border: 1px solid rgba(255,255,255,0.1);
+      border-radius: 8px; color: #7986cb;
+      font-size: 13px; font-weight: 500; cursor: pointer;
+      font-family: 'Inter', sans-serif; transition: background 0.18s;
+    }
+    .btn-cancel:hover { background: rgba(255,255,255,0.1); color: #dde1fa; }
+    .char-count { font-size: 10px; color: #3d4470; text-align: right; margin-top: -8px; }
+
+    /* ══════════════════════ TOAST ══════════════════════ */
+    #toast {
+      position: absolute; bottom: 14px; left: 50%;
+      transform: translateX(-50%) translateY(20px);
+      background: linear-gradient(135deg, #1e2235, #1a1d30);
+      border: 1px solid rgba(124,106,246,0.3);
+      border-radius: 10px; padding: 10px 16px;
+      display: flex; align-items: center; gap: 10px;
+      font-size: 12px; color: #c5cae9;
+      box-shadow: 0 8px 24px rgba(0,0,0,0.5);
+      opacity: 0; visibility: hidden;
+      transition: all 0.25s cubic-bezier(0.4,0,0.2,1);
+      z-index: 50; white-space: nowrap;
+      pointer-events: none;
+    }
+    #toast.show {
+      opacity: 1; visibility: visible;
+      transform: translateX(-50%) translateY(0);
+    }
+    .toast-icon { font-size: 16px; flex-shrink: 0; }
+    .toast-kbd {
+      background: rgba(255,255,255,0.1);
+      border: 1px solid rgba(255,255,255,0.15);
+      border-radius: 4px; padding: 1px 6px;
+      font-size: 11px; color: #a5b4fc;
+      font-family: 'Inter', monospace;
+    }
+  </style>
+</head>
+<body>
+
+  <!-- ══ Header ══ -->
+  <div id="header">
+    <div class="logo-wrap">
+      <svg viewBox="0 0 24 24"><path d="M20 2H4c-1.1 0-2 .9-2 2v18l4-4h14c1.1 0 2-.9 2-2V4c0-1.1-.9-2-2-2zm-7 3c.55 0 1 .45 1 1s-.45 1-1 1-1-.45-1-1 .45-1 1-1zm-4 0c.55 0 1 .45 1 1s-.45 1-1 1-1-.45-1-1 .45-1 1-1zm8 0c.55 0 1 .45 1 1s-.45 1-1 1-1-.45-1-1 .45-1 1-1zm-8 5h8v1.5H9V10zm0 3h5v1.5H9V13z"/></svg>
+    </div>
+    <span id="header-title">DeepSeek</span>
+    <span class="url-pill">Alt+N</span>
+
+    <a href="https://github.com/pavnxet/Deepseek-sidebar-extension" target="_blank" class="github-link" title="GitHub Repository">
+      <svg viewBox="0 0 24 24"><path d="M12 .297c-6.63 0-12 5.373-12 12 0 5.303 3.438 9.8 8.205 11.385.6.113.82-.258.82-.577 0-.285-.01-1.04-.015-2.04-3.338.724-4.042-1.61-4.042-1.61C4.422 18.07 3.633 17.7 3.633 17.7c-1.087-.744.084-.729.084-.729 1.205.084 1.838 1.236 1.838 1.236 1.07 1.835 2.809 1.305 3.495.998.108-.776.417-1.305.76-1.605-2.665-.3-5.466-1.332-5.466-5.93 0-1.31.465-2.38 1.235-3.22-.135-.303-.54-1.523.105-3.176 0 0 1.005-.322 3.3 1.23.96-.267 1.98-.399 3-.405 1.02.006 2.04.138 3 .405 2.28-1.552 3.285-1.23 3.285-1.23.645 1.653.24 2.873.12 3.176.765.84 1.23 1.91 1.23 3.22 0 4.61-2.805 5.625-5.475 5.92.42.36.81 1.096.81 2.22 0 1.606-.015 2.896-.015 3.286 0 .315.21.69.825.57C20.565 22.092 24 17.592 24 12.297c0-6.627-5.373-12-12-12"/></svg>
+    </a>
+
+    <!-- Prompts toggle -->
+    <button class="hbtn" id="btn-prompts" title="Custom Prompts">
+      <svg viewBox="0 0 24 24"><path d="M4 6h16v2H4zm0 5h16v2H4zm0 5h16v2H4z"/></svg>
+    </button>
+
+    <!-- Refresh -->
+    <button class="hbtn" id="btn-refresh" title="Reload">
+      <svg viewBox="0 0 24 24"><path d="M17.65 6.35A7.958 7.958 0 0012 4C7.58 4 4 7.58 4 12s3.58 8 8 8c3.73 0 6.84-2.55 7.73-6h-2.08A5.99 5.99 0 0112 18c-3.31 0-6-2.69-6-6s2.69-6 6-6c1.66 0 3.14.69 4.22 1.78L13 11h7V4l-2.35 2.35z"/></svg>
+    </button>
+
+    <!-- New chat -->
+    <button class="hbtn" id="btn-new" title="New Chat">
+      <svg viewBox="0 0 24 24"><path d="M19 13h-6v6h-2v-6H5v-2h6V5h2v6h6v2z"/></svg>
+    </button>
+
+    <!-- Open in tab -->
+    <button class="hbtn" id="btn-opentab" title="Open in new tab">
+      <svg viewBox="0 0 24 24"><path d="M19 19H5V5h7V3H5a2 2 0 00-2 2v14a2 2 0 002 2h14a2 2 0 002-2v-7h-2v7zM14 3v2h3.59l-9.83 9.83 1.41 1.41L19 6.41V10h2V3h-7z"/></svg>
+    </button>
+  </div>
+
+  <!-- ══ Main ══ -->
+  <div id="main">
+
+    <!-- Loading -->
+    <div id="loading">
+      <div class="big-logo">
+        <svg viewBox="0 0 24 24"><path d="M20 2H4c-1.1 0-2 .9-2 2v18l4-4h14c1.1 0 2-.9 2-2V4c0-1.1-.9-2-2-2zm-7 3c.55 0 1 .45 1 1s-.45 1-1 1-1-.45-1-1 .45-1 1-1zm-4 0c.55 0 1 .45 1 1s-.45 1-1 1-1-.45-1-1 .45-1 1-1zm8 0c.55 0 1 .45 1 1s-.45 1-1 1-1-.45-1-1 .45-1 1-1zm-8 5h8v1.5H9V10zm0 3h5v1.5H9V13z"/></svg>
+      </div>
+      <div class="loading-title">Loading DeepSeek…</div>
+      <div class="loading-sub">Using your saved login session</div>
+      <div class="spinner-wrap">
+        <div class="dot"></div><div class="dot"></div><div class="dot"></div>
+      </div>
+    </div>
+
+    <!-- Error -->
+    <div id="error-screen">
+      <div class="error-icon">⚠️</div>
+      <div class="error-title">Couldn't Load DeepSeek</div>
+      <div class="error-msg">DeepSeek may be down or requires a fresh login. Try retrying or open in a new tab.</div>
+      <div class="error-actions">
+        <button class="btn-primary" id="btn-retry">Retry</button>
+        <a class="btn-secondary" href="https://chat.deepseek.com" target="_blank">Open in tab ↗</a>
+      </div>
+    </div>
+
+    <!-- DeepSeek iframe -->
+    <iframe
+      id="ds-frame"
+      src="https://chat.deepseek.com"
+      allow="clipboard-read; clipboard-write; microphone; camera"
+      sandbox="allow-same-origin allow-scripts allow-forms allow-popups allow-popups-to-escape-sandbox allow-downloads"
+    ></iframe>
+
+    <!-- ══ Footer ══ -->
+    <div id="footer">
+      Made with love by <a href="https://github.com/pavnxet/Deepseek-sidebar-extension" target="_blank">pavnxet</a>
+    </div>
+
+    <!-- ══ Prompt Tray ══ -->
+    <div id="prompt-tray">
+      <div class="tray-header">
+        <span class="tray-title">⚡ Prompts</span>
+        <button class="tray-btn add-btn" id="btn-add-prompt">
+          <svg viewBox="0 0 24 24"><path d="M19 13h-6v6h-2v-6H5v-2h6V5h2v6h6v2z"/></svg>
+          New
+        </button>
+        <button class="tray-close-btn" id="btn-close-tray">
+          <svg viewBox="0 0 24 24"><path d="M19 6.41L17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z"/></svg>
+        </button>
+      </div>
+
+      <div class="tray-search-wrap">
+        <input class="tray-search" id="tray-search" type="text" placeholder="Search prompts…" autocomplete="off" spellcheck="false"/>
+      </div>
+
+      <div id="prompt-grid">
+        <!-- Tiles injected by JS -->
+      </div>
+    </div>
+
+    <!-- ══ Editor Overlay ══ -->
+    <div id="editor-overlay">
+      <div class="editor-card">
+        <div class="editor-title" id="editor-title-label">New Prompt</div>
+
+        <div>
+          <label class="editor-label">Title</label>
+          <input class="editor-input" id="editor-name" type="text" placeholder="e.g. Explain Code" maxlength="40" autocomplete="off"/>
+        </div>
+
+        <div>
+          <label class="editor-label">Prompt Text</label>
+          <textarea class="editor-textarea" id="editor-body" placeholder="Write your prompt here. Click a tile to copy it and paste into DeepSeek." maxlength="2000"></textarea>
+          <div class="char-count" id="char-count">0 / 2000</div>
+        </div>
+
+        <div class="editor-actions">
+          <button class="btn-cancel" id="editor-cancel">Cancel</button>
+          <button class="btn-save" id="editor-save">Save Prompt</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- Toast notification -->
+    <div id="toast">
+      <span class="toast-icon" id="toast-icon">📋</span>
+      <span id="toast-msg">Prompt copied — click chat box, press <span class="toast-kbd">Ctrl+V</span></span>
+    </div>
+
+    <!-- ══ YouTube Pending Banner ══ -->
+    <div id="yt-banner">
+      <div class="yt-banner-inner">
+        <div class="yt-banner-top">
+          <span class="yt-banner-icon">📹</span>
+          <div class="yt-banner-info">
+            <div class="yt-banner-title">YouTube Transcript Ready</div>
+            <div class="yt-banner-video" id="yt-banner-video">Loading…</div>
+          </div>
+          <button class="yt-banner-close" id="yt-banner-close" title="Dismiss">
+            <svg viewBox="0 0 24 24"><path d="M19 6.41L17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z"/></svg>
+          </button>
+        </div>
+
+        <div class="yt-banner-preview" id="yt-banner-preview"></div>
+
+        <div class="yt-banner-actions">
+          <button class="yt-banner-copy-btn" id="yt-banner-copy">
+            <svg viewBox="0 0 24 24" width="14" height="14"><path fill="currentColor" d="M16 1H4c-1.1 0-2 .9-2 2v14h2V3h12V1zm3 4H8c-1.1 0-2 .9-2 2v14c0 1.1.9 2 2 2h11c1.1 0 2-.9 2-2V7c0-1.1-.9-2-2-2zm0 16H8V7h11v14z"/></svg>
+            Copy Message
+          </button>
+          <div class="yt-banner-hint">
+            Then click the DeepSeek chat box and press
+            <span class="yt-kbd">Ctrl+V</span>
+            <span class="yt-kbd">Enter</span>
+          </div>
+        </div>
+      </div>
+    </div>
+
+  </div><!-- /main -->
+
+  <style>
+    /* ══ YouTube Banner ══ */
+    #yt-banner {
+      position: absolute;
+      top: 0; left: 0; right: 0;
+      z-index: 25;
+      padding: 10px 10px 0;
+      transform: translateY(-110%);
+      transition: transform 0.35s cubic-bezier(0.4,0,0.2,1);
+      pointer-events: none;
+    }
+    #yt-banner.show {
+      transform: translateY(0);
+      pointer-events: all;
+    }
+    .yt-banner-inner {
+      background: linear-gradient(135deg, #1a1d2e, #14172a);
+      border: 1px solid rgba(124,106,246,0.3);
+      border-radius: 14px;
+      padding: 12px 13px;
+      box-shadow: 0 8px 32px rgba(0,0,0,0.6), 0 0 0 1px rgba(124,106,246,0.1);
+      display: flex; flex-direction: column; gap: 10px;
+    }
+    .yt-banner-top {
+      display: flex; align-items: flex-start; gap: 10px;
+    }
+    .yt-banner-icon { font-size: 22px; flex-shrink: 0; margin-top: 2px; }
+    .yt-banner-info { flex: 1; min-width: 0; }
+    .yt-banner-title {
+      font-size: 12px; font-weight: 700;
+      color: #a78bfa; letter-spacing: 0.4px;
+      text-transform: uppercase;
+    }
+    .yt-banner-video {
+      font-size: 12px; color: #9fa8da;
+      white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+      margin-top: 2px;
+    }
+    .yt-banner-close {
+      width: 22px; height: 22px; border: none;
+      background: rgba(255,255,255,0.06); border-radius: 6px;
+      cursor: pointer; color: #5c6bc0; flex-shrink: 0;
+      display: flex; align-items: center; justify-content: center;
+      transition: all 0.15s;
+    }
+    .yt-banner-close:hover { background: rgba(255,255,255,0.12); color: #dde1fa; }
+    .yt-banner-close svg { width: 12px; height: 12px; fill: currentColor; pointer-events: none; }
+
+    .yt-banner-preview {
+      background: rgba(0,0,0,0.3);
+      border: 1px solid rgba(255,255,255,0.06);
+      border-radius: 8px;
+      padding: 8px 10px;
+      font-size: 11px; color: #5c6bc0; line-height: 1.6;
+      max-height: 60px; overflow: hidden;
+      position: relative;
+      white-space: pre-wrap;
+    }
+    .yt-banner-preview::after {
+      content: '';
+      position: absolute; bottom: 0; left: 0; right: 0;
+      height: 24px;
+      background: linear-gradient(transparent, rgba(20,23,42,0.9));
+    }
+
+    .yt-banner-actions {
+      display: flex; align-items: center; gap: 10px; flex-wrap: wrap;
+    }
+    .yt-banner-copy-btn {
+      display: inline-flex; align-items: center; gap: 6px;
+      padding: 7px 14px;
+      background: linear-gradient(135deg, #4f8cf7, #7c6af6);
+      border: none; border-radius: 8px;
+      color: white; font-size: 12px; font-weight: 600;
+      cursor: pointer; font-family: 'Inter', sans-serif;
+      transition: opacity 0.2s, transform 0.15s;
+      flex-shrink: 0;
+    }
+    .yt-banner-copy-btn:hover { opacity: 0.88; transform: translateY(-1px); }
+    .yt-banner-copy-btn.copied {
+      background: linear-gradient(135deg, #28a745, #20c997) !important;
+    }
+    .yt-banner-hint {
+      font-size: 11px; color: #4a5080;
+      display: flex; align-items: center; gap: 4px; flex-wrap: wrap;
+    }
+    .yt-kbd {
+      background: rgba(255,255,255,0.08);
+      border: 1px solid rgba(255,255,255,0.12);
+      border-radius: 4px; padding: 1px 6px;
+      font-size: 10px; color: #9fa8da;
+      font-family: monospace;
+    }
+  </style>
+
+  <script src="sidepanel.js"></script>
+</body>
+</html>
