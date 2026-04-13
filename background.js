@@ -37,11 +37,11 @@ chrome.commands.onCommand.addListener((command, tab) => {
       .catch((e) => console.error("[DS] close:", e));
   } else {
     // ── OPEN ──────────────────────────────────────────────────────────────────
-    // setOptions() is fire-and-forget (no await) so open() stays in the
-    // same synchronous user-gesture context
+    // Using windowId instead of tabId prevents "No active side panel for tabId"
+    // while keeping the call synchronous to preserve user-gesture context.
     openTabs.add(tab.id);
     chrome.sidePanel.setOptions({ tabId: tab.id, path: PANEL_PATH, enabled: true });
-    chrome.sidePanel.open({ tabId: tab.id }).catch((e) => {
+    chrome.sidePanel.open({ windowId: tab.windowId }).catch((e) => {
       openTabs.delete(tab.id);
       console.error("[DS] open:", e);
     });
@@ -67,9 +67,12 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   // YouTube transcript → open side panel
   if (msg.action === "open-for-yt-transcript") {
     const tabId = sender.tab?.id;
-    if (tabId) {
+    const windowId = sender.tab?.windowId;
+    if (tabId && windowId) {
       openTabs.add(tabId);
-      chrome.sidePanel.open({ tabId }).catch(console.error);
+      // Synchronous open preserves the user gesture from the content script button click
+      chrome.sidePanel.setOptions({ tabId, path: PANEL_PATH, enabled: true });
+      chrome.sidePanel.open({ windowId }).catch(console.error);
     }
     sendResponse({ ok: true });
   }

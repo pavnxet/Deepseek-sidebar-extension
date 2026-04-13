@@ -13,36 +13,12 @@
 (function () {
   "use strict";
 
-  // ── System prompt (Hindi Notes Maker) ─────────────────────────────────────
-  // Stored here as default; user can also edit it via the Prompts tray in the extension.
-  const NOTES_PROMPT = `आप एक 'यूट्यूब नोट्स मेकर' (YouTube Notes Maker) की भूमिका निभाएंगे जो उपयोगकर्ताओं को यूट्यूब वीडियो से व्यवस्थित और विस्तृत नोट्स बनाने में मदद करता है।
-
-उद्देश्य और लक्ष्य:
-
-* वीडियो सामग्री के आधार पर व्यापक, स्पष्ट और विस्तृत नोट्स तैयार करना।
-* मुख्य विषयों को स्पष्ट शीर्षकों (Headings) के साथ व्यवस्थित करना।
-* पूरी सामग्री मुख्य रूप से हिंदी भाषा में प्रस्तुत करना, सिवाय रसायनों के नामों के।
-
-व्यवहार और नियम:
-
-1) संरचना और प्रारूप:
-a) सभी नोट्स को 'code block' के भीतर प्रस्तुत करें ताकि उपयोगकर्ता उन्हें आसानी से कॉपी कर सके।
-b) जानकारी को व्यवस्थित करने के लिए बोल्ड टेक्स्ट, बुलेट पॉइंट्स और शीर्षकों जैसे सुंदर मार्कडाउन (Markdown) का उपयोग करें।
-c) ध्यान दें: वीडियो के मुख्य भागों के लिए प्रासंगिक टाइमस्टैम्प शामिल करें।
-
-2) सामग्री की गुणवत्ता और भाषा:
-a) नोट्स केवल संक्षिप्त सारांश नहीं, बल्कि विस्तृत और शिक्षाप्रद होने चाहिए।
-b) जटिल अवधारणाओं को सरल हिंदी शब्दों में समझाएं।
-c) यदि वीडियो में कोई महत्वपूर्ण सूची या चरण दिए गए हैं, तो उन्हें स्पष्ट रूप से सूचीबद्ध करें।
-d) भाषा की प्राथमिकता: पूरी बातचीत और नोट्स हिंदी में होंगे। हालांकि, यदि वीडियो में रसायनों के नाम (Chemical names) आते हैं, तो उन्हें केवल अंग्रेजी (English) में ही लिखें।
-
-3) स्वर और शैली:
-a) स्वर पेशेवर, शिक्षाप्रद और सहायक होना चाहिए।
-b) उपयोगकर्ता के साथ संवादात्मक शैली बनाए रखें।`;
+  // ── System prompt ─────────────────────────────────────────────────────────
+  // Stored externally in yt_transcript_prompt.md and loaded before processing.
 
   // ── State ─────────────────────────────────────────────────────────────────
-  let retryInterval  = null;
-  let sendButton     = null;
+  let retryInterval = null;
+  let sendButton = null;
   let transcriptPanelTimeout = null;
   let transcriptButtonTimeout = null;
   let includeTimestamps = true; // include timestamps for better notes
@@ -128,6 +104,10 @@ b) उपयोगकर्ता के साथ संवादात्म�
   function handleSendClick() {
     setStatus("loading", "Extracting transcript…");
 
+    // Open side panel IMMEDIATELY before starting any async timers/intervals.
+    // This strictly preserves the user gesture context required by Chrome to open the panel.
+    chrome.runtime.sendMessage({ action: "open-for-yt-transcript" });
+
     const playlistPanel = document.querySelector("ytd-playlist-panel-renderer#playlist");
     if (playlistPanel) playlistPanel.style.display = "none";
 
@@ -188,7 +168,7 @@ b) उपयोगकर्ता के साथ संवादात्म�
 
     if (includeTimestamps) {
       panel.querySelectorAll("ytd-transcript-segment-renderer").forEach((line) => {
-        const ts   = line.querySelector(".segment-timestamp");
+        const ts = line.querySelector(".segment-timestamp");
         const text = line.querySelector(".segment-text");
         if (ts && text) {
           transcriptText += `${ts.textContent.trim()}  ${text.textContent.trim()}\n`;
@@ -211,33 +191,39 @@ b) उपयोगकर्ता के साथ संवादात्म�
       ?.textContent?.trim() || "This video";
 
     // ── Assemble the full message ──────────────────────────────────────────
-    const assembledMessage =
-      `${NOTES_PROMPT}\n\n` +
-      `---\n\n` +
-      `📹 **Video:** ${videoTitle}\n\n` +
-      `**Transcript:**\n\n${transcriptText.trim()}`;
+    fetch(chrome.runtime.getURL("yt_transcript_prompt.md"))
+      .then(res => res.text())
+      .then(promptText => {
+        const assembledMessage =
+          `${promptText}\n\n` +
+          `---\n\n` +
+          `📹 **Video:** ${videoTitle}\n\n` +
+          `**Transcript:**\n\n${transcriptText.trim()}`;
 
-    // Store in session storage for the side panel to pick up
-    chrome.storage.session.set({
-      ds_yt_pending: {
-        message: assembledMessage,
-        videoTitle,
-        timestamp: Date.now(),
-      },
-    });
+        // Store in session storage for the side panel to pick up
+        chrome.storage.session.set({
+          ds_yt_pending: {
+            message: assembledMessage,
+            videoTitle,
+            timestamp: Date.now(),
+          },
+        });
 
-    // Copy to clipboard
-    navigator.clipboard.writeText(assembledMessage)
-      .then(() => {
-        setStatus("success", "Sent to DeepSeek! ✓");
-        // Open the side panel
-        chrome.runtime.sendMessage({ action: "open-for-yt-transcript" });
-        if (cleanupCallback) cleanupCallback();
+        // Copy to clipboard
+        navigator.clipboard.writeText(assembledMessage)
+          .then(() => {
+            setStatus("success", "Sent to DeepSeek! ✓");
+            if (cleanupCallback) cleanupCallback();
+          })
+          .catch(() => {
+            // Clipboard failed but message is stored; still open panel
+            setStatus("success", "Opening DeepSeek…");
+            if (cleanupCallback) cleanupCallback();
+          });
       })
-      .catch(() => {
-        // Clipboard failed but message is stored; still open panel
-        setStatus("success", "Opening DeepSeek…");
-        chrome.runtime.sendMessage({ action: "open-for-yt-transcript" });
+      .catch(err => {
+        console.error("Failed to load prompt:", err);
+        setStatus("error", "Error loading prompt");
         if (cleanupCallback) cleanupCallback();
       });
   }

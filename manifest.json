@@ -43,6 +43,12 @@
       }
     ]
   },
+  "web_accessible_resources": [
+    {
+      "resources": ["yt_transcript_prompt.md"],
+      "matches": ["https://www.youtube.com/*"]
+    }
+  ],
   "action": {
     "default_title": "Toggle DeepSeek Sidebar (Alt+N)",
     "default_icon": {
